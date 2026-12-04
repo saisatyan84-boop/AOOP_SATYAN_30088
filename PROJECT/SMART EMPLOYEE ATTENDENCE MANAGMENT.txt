@@ -1,0 +1,14 @@
+SMART EMPLOYEE ATTENDENCE MANAGMENT:
+------------------------------------
+IDEA:
+An employee is equipped with a device which is provided by the company and an Id card and some other regular things which an employee is equipped with normally.
+The whole company's premisis is in a virtual dome or a buble in which when an employee enters that virtual buble where the company is surrounded with he will be identified by his mobile phone , Id card or even the special device which employees are equipped with and the employees are assigned with their specific role and places where they need to be for that to do work, and the authorities are notified or can check when they are outside their actual working premisis. If they go stay at a particular space outside working space and stay at a fixed place for a long time the authorities will be notified or receieve the information. In of elderly people or people with or health consernes are not moving from that fixed point they have to be notifed so they can be checked upon. The employees are given a fixed amount of time for their personal time where they can be not cannot be conserned with work, authorities survailence or their activity monitoring wheter they are working or not, and their are not notified form anything related to their work in their personal private time and they can also go beyond the company's virtual boundry but with timings noted.
+This idea needs to be shaped and designed how these complex idea can come to like to life with object oriented programming and their possibility. Instead of building the whole project from tip to toe
+this is our project's vision
+
+
+FUTURE IMPLEMENTATION OF THE PROJECT:
+--------------------------------------
+
+we need to include the frame workf how the cameras will actually work with live visual monitoring and verifiying how the employees work and their active working pace and identification
+with the new visual monitoring through the latest image identification LLM open source model 
