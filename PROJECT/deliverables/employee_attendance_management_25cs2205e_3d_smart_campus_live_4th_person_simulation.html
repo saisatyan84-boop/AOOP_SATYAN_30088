@@ -1,0 +1,2279 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Employee Attendance Management (25CS2205E) — 3D Smart Campus &amp; Live 4th-Person Simulation</title>
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'monospace'],
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- Three.js r128 + OrbitControls -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #050912; color: #e2e8f0; font-family: 'Inter', system-ui, sans-serif;
+      user-select: none;
+    }
+    #webgl-root { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 1; }
+    #webgl-root canvas { display: block; width: 100% !important; height: 100% !important; outline: none; }
+
+    /* Glassmorphic Tactical HUD */
+    .glass-hud {
+      background: rgba(8, 14, 26, 0.84);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(56, 189, 248, 0.22);
+      box-shadow: 0 12px 34px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    }
+    .glass-card {
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(100, 116, 139, 0.24);
+    }
+
+    /* Slim Scrollbars */
+    .hud-scroll::-webkit-scrollbar { width: 4px; height: 4px; }
+    .hud-scroll::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.35); border-radius: 999px; }
+    .hud-scroll::-webkit-scrollbar-thumb { background: rgba(56, 189, 248, 0.42); border-radius: 999px; }
+
+    /* Zero-Overlap Floating Pills + SVG Tether Layer */
+    #tether-svg { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 4; pointer-events: none; }
+    #labels-layer { position: fixed; inset: 0; z-index: 5; pointer-events: none; overflow: hidden; }
+    .smart-pill {
+      position: absolute; transform: translate(-50%, -100%);
+      pointer-events: auto; cursor: pointer; max-width: 196px;
+      transition: opacity 0.14s ease, border-color 0.2s ease;
+    }
+    #hover-tooltip {
+      position: fixed; z-index: 18; pointer-events: none;
+      transform: translate(-50%, -120%); transition: opacity 0.12s ease;
+    }
+
+    /* Collapsible Panels */
+    .hud-panel { transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease; }
+    .panel-collapsed-l { transform: translateX(calc(-100% - 24px)); opacity: 0; pointer-events: none; }
+    .panel-collapsed-r { transform: translateX(calc(100% + 24px)); opacity: 0; pointer-events: none; }
+
+    /* Active Buttons */
+    .tab-btn.active {
+      background: linear-gradient(135deg, rgba(14, 165, 233, 0.28), rgba(99, 102, 241, 0.24));
+      border-color: rgba(56, 189, 248, 0.8); color: #ffffff;
+    }
+    .cam-btn.active {
+      background: rgba(56, 189, 248, 0.24); border-color: rgba(56, 189, 248, 0.82); color: #e0f2fe;
+    }
+    .state-pill.active {
+      background: rgba(16, 185, 129, 0.28); border-color: rgba(52, 211, 153, 0.85); color: #ecfdf5;
+      box-shadow: 0 0 10px rgba(16, 185, 129, 0.3);
+    }
+
+    @keyframes pulseRed {
+      0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.78); }
+      70% { box-shadow: 0 0 0 11px rgba(239, 68, 68, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+    }
+    @keyframes scanLine { 0% { transform: translateY(-100%); } 100% { transform: translateY(440%); } }
+    .pulse-red { animation: pulseRed 1.25s infinite; }
+    .pip-scan {
+      position: absolute; inset: 0; height: 22%;
+      background: linear-gradient(180deg, transparent, rgba(56, 189, 248, 0.2), transparent);
+      animation: scanLine 2.6s linear infinite; pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <!-- Three.js WebGL Root -->
+  <div id="webgl-root"></div>
+
+  <!-- SVG Tether Stems & Zero-Overlap World Pills -->
+  <svg id="tether-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+  <div id="labels-layer"></div>
+
+  <!-- Raycaster Hover Tooltip (For All 24 Agents) -->
+  <div id="hover-tooltip" class="hidden glass-hud rounded-xl px-2.5 py-1.5 border border-cyan-400/60 shadow-2xl">
+    <div id="ht-head" class="font-mono text-[10px] font-extrabold text-white"></div>
+    <div id="ht-sub" class="font-mono text-[9px] text-cyan-300 mt-0.5"></div>
+  </div>
+
+  <!-- ==================== MAIN HUD OVERLAY ==================== -->
+  <div class="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-2 gap-2">
+
+    <!-- ==================== TOP NAVIGATION BAR ==================== -->
+    <header class="glass-hud rounded-2xl px-3 py-1.5 pointer-events-auto flex flex-wrap items-center justify-between gap-2">
+      <!-- Left: Brand + Collapse Left Button -->
+      <div class="flex items-center gap-2 min-w-0">
+        <button id="toggle-left-btn" onclick="togglePanel('left')" title="Collapse/Expand Left Deck" class="w-8 h-8 rounded-xl bg-slate-900/90 border border-slate-700 hover:border-cyan-400/65 flex items-center justify-center text-cyan-300 text-xs font-mono shrink-0">&#9776;</button>
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="font-mono text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-400/45">25CS2205E</span>
+            <h1 class="text-xs sm:text-sm font-extrabold tracking-tight text-white truncate">Employee Attendance Management</h1>
+          </div>
+          <div class="font-mono text-[9.5px] text-slate-300 truncate">
+            <span class="text-cyan-300 font-bold">500K Staff • ~1,667 RPS • 41/41 JUnit</span> · Pure Java 21 Modular Monolith
+          </div>
+        </div>
+      </div>
+
+      <!-- Center: 5 Camera Presets -->
+      <div class="flex items-center gap-1 p-1 rounded-xl bg-slate-950/80 border border-slate-700/80 flex-wrap justify-center">
+        <button id="cam-overview" onclick="setCam('overview')" class="cam-btn active px-2 py-1 rounded-lg text-[10px] font-semibold border border-transparent text-slate-300 hover:text-white transition">4th-Person Overview</button>
+        <button id="cam-gate" onclick="setCam('gate')" class="cam-btn px-2 py-1 rounded-lg text-[10px] font-semibold border border-transparent text-slate-300 hover:text-white transition">Gate A Threshold</button>
+        <button id="cam-follow" onclick="setCam('follow')" class="cam-btn px-2 py-1 rounded-lg text-[10px] font-semibold border border-transparent text-slate-300 hover:text-white transition">Follow Employee</button>
+        <button id="cam-cam01" onclick="setCam('cam01')" class="cam-btn px-2 py-1 rounded-lg text-[10px] font-semibold border border-transparent text-slate-300 hover:text-white transition">CAM-01 &amp; VLM Crop</button>
+        <button id="cam-medical" onclick="setCam('medical')" class="cam-btn px-2 py-1 rounded-lg text-[10px] font-semibold border border-transparent text-slate-300 hover:text-white transition">Medical Bay</button>
+      </div>
+
+      <!-- Right: Proof Modal, Java 21 Code Twin, Collapse Right -->
+      <div class="flex items-center gap-1.5 flex-wrap">
+        <div id="bridge-pill" title="Non-blocking probe to http://localhost:8085/api/health" class="font-mono text-[9.5px] px-2 py-1.5 rounded-xl bg-slate-900/90 border border-slate-700 text-amber-300 flex items-center gap-1.5">
+          <span id="bridge-dot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+          <span id="bridge-txt">Standalone Sim</span>
+        </div>
+        <button onclick="openProofModal('ptab-a')" class="px-2.5 py-1.5 rounded-xl text-[10.5px] font-bold bg-gradient-to-r from-emerald-500/25 to-cyan-500/25 border border-emerald-400/55 text-emerald-100 hover:from-emerald-500/35 hover:to-cyan-500/35 transition">
+          Docs &amp; 41/41 Proof
+        </button>
+        <button onclick="openCodeTwin()" class="px-2.5 py-1.5 rounded-xl text-[10.5px] font-bold bg-indigo-500/25 hover:bg-indigo-500/35 border border-indigo-400/60 text-indigo-100 transition">
+          Java 21 Code Twin &rarr;
+        </button>
+        <button id="toggle-right-btn" onclick="togglePanel('right')" title="Collapse/Expand Right Inspector" class="w-8 h-8 rounded-xl bg-slate-900/90 border border-slate-700 hover:border-cyan-400/65 flex items-center justify-center text-cyan-300 text-xs font-mono shrink-0">&#9881;</button>
+      </div>
+    </header>
+
+    <!-- ==================== MIDDLE WORKSPACE ==================== -->
+    <div class="flex-1 min-h-0 flex items-stretch justify-between gap-2 relative pointer-events-none">
+
+      <!-- ================================================================
+           LEFT CONTROL DECK (SLIM, COLLAPSIBLE, 4 TABS)
+      ================================================================ -->
+      <aside id="left-hud" class="hud-panel glass-hud rounded-2xl w-[325px] xl:w-[348px] pointer-events-auto flex flex-col overflow-hidden shrink-0">
+        <!-- 4-Tab Bar -->
+        <div class="p-1.5 border-b border-slate-800/90 bg-slate-950/75 grid grid-cols-4 gap-1">
+          <button id="tbtn-att" onclick="switchTab('att')" class="tab-btn active py-1.5 px-1 rounded-xl text-[9.5px] font-bold border border-slate-800 text-slate-300 leading-tight">Attendance<br/><span class="font-mono text-[8px] opacity-80">CO1–CO6</span></button>
+          <button id="tbtn-well" onclick="switchTab('well')" class="tab-btn py-1.5 px-1 rounded-xl text-[9.5px] font-bold border border-slate-800 text-slate-300 leading-tight">Wellness<br/><span class="font-mono text-[8px] opacity-80">&amp; Auth</span></button>
+          <button id="tbtn-trb" onclick="switchTab('trb')" class="tab-btn py-1.5 px-1 rounded-xl text-[9.5px] font-bold border border-slate-800 text-slate-300 leading-tight">Troubles<br/><span class="font-mono text-[8px] opacity-80">(6)</span></button>
+          <button id="tbtn-cht" onclick="switchTab('cht')" class="tab-btn py-1.5 px-1 rounded-xl text-[9.5px] font-bold border border-slate-800 text-slate-300 leading-tight">Anti-Cheat<br/><span class="font-mono text-[8px] opacity-80">(7)</span></button>
+        </div>
+
+        <!-- TAB 1: ATTENDANCE (CO1-CO6) -->
+        <div id="lpane-att" class="lpane flex-1 overflow-y-auto hud-scroll p-2.5 space-y-2.5">
+          <!-- 6-Chapter Guided Faculty Walkthrough -->
+          <div class="glass-card rounded-xl p-2.5 space-y-1.5 border-cyan-400/35">
+            <div class="flex items-center justify-between">
+              <span class="font-mono text-[9.5px] font-extrabold uppercase text-cyan-300">Guided Faculty Walkthrough</span>
+              <span id="ch-badge" class="font-mono text-[9px] text-amber-300 font-bold">Ch 1 / 6</span>
+            </div>
+            <div id="ch-title" class="text-[11.5px] font-extrabold text-white">CO1 · Sealed AttendanceState &amp; Exact Money</div>
+            <p id="ch-cue" class="text-[10px] text-slate-300 leading-snug">Gate A straddles the Virtual Dome threshold; raw CSV frames decode through 4 concentric shields into exact integer-paise records.</p>
+            <div class="grid grid-cols-4 gap-1">
+              <button onclick="stepChapter(-1)" class="py-1 rounded-lg text-[10px] font-bold bg-slate-900 border border-slate-700 text-slate-200 hover:border-cyan-400/60">&larr; Prev</button>
+              <button id="ch-play-btn" onclick="toggleChapterPlay()" class="col-span-2 py-1 rounded-lg text-[10px] font-bold bg-cyan-500/25 border border-cyan-400/65 text-cyan-100 hover:bg-cyan-500/35">Auto-Play CO1–CO6</button>
+              <button onclick="stepChapter(1)" class="py-1 rounded-lg text-[10px] font-bold bg-slate-900 border border-slate-700 text-slate-200 hover:border-cyan-400/60">Next &rarr;</button>
+            </div>
+          </div>
+
+          <!-- Shift Policy Selector -->
+          <div class="glass-card rounded-xl p-2 space-y-1">
+            <div class="flex items-center justify-between font-mono text-[9px]">
+              <span class="font-bold uppercase text-slate-300">ShiftEligibilityPolicy (CO2 DbC)</span>
+              <span id="pol-tag" class="text-emerald-300">15m Grace</span>
+            </div>
+            <select id="shift-policy" onchange="changePolicy(this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-2 py-1.5 font-mono text-[10px] text-cyan-200 outline-none">
+              <option value="standard">StandardShiftPolicy (09:00–18:00, 15m)</option>
+              <option value="flexible">FlexibleWindowPolicy (08:00–11:00 core)</option>
+              <option value="strict">StrictPlantShiftPolicy (0m hard gate)</option>
+            </select>
+          </div>
+
+          <!-- Gate A Signal Capture + 4 Concentric Shields -->
+          <div class="glass-card rounded-xl p-2.5 space-y-1.5 border-blue-400/35">
+            <div class="flex items-center justify-between font-mono text-[9.5px]">
+              <span class="font-extrabold uppercase text-blue-300">Gate A Threshold Check-In (CO3)</span>
+              <span class="text-slate-400">z = +28</span>
+            </div>
+            <div class="grid grid-cols-3 gap-1">
+              <button onclick="triggerGateCheckIn('Mobile BLE')" class="py-1.5 rounded-xl text-[10px] font-bold bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/55 text-cyan-100">Mobile BLE</button>
+              <button onclick="triggerGateCheckIn('RFID Card')" class="py-1.5 rounded-xl text-[10px] font-bold bg-blue-500/20 hover:bg-blue-500/35 border border-blue-400/55 text-blue-100">RFID Card</button>
+              <button onclick="triggerGateCheckIn('Wearable')" class="py-1.5 rounded-xl text-[10px] font-bold bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/55 text-emerald-100">Wearable</button>
+            </div>
+            <div id="acl-frame" class="font-mono text-[8.5px] bg-slate-950/90 border border-slate-800 rounded-lg px-2 py-1 text-cyan-300 truncate">
+              GATE-A|EMP-101|2026-12-05T09:01:14Z|CLK_IN|EVT-1
+            </div>
+            <div class="grid grid-cols-4 gap-1 font-mono text-[8px] text-center">
+              <div id="sh-0" class="py-1 rounded bg-slate-900 border border-slate-700 text-slate-300">Metrics</div>
+              <div id="sh-1" class="py-1 rounded bg-slate-900 border border-slate-700 text-slate-300">Retry</div>
+              <div id="sh-2" class="py-1 rounded bg-slate-900 border border-slate-700 text-slate-300">CircuitB</div>
+              <div id="sh-3" class="py-1 rounded bg-slate-900 border border-slate-700 text-slate-300">Idemp</div>
+            </div>
+          </div>
+
+          <!-- Sealed AttendanceState Stepper -->
+          <div class="glass-card rounded-xl p-2 space-y-1.5">
+            <div class="flex items-center justify-between font-mono text-[9px]">
+              <span class="font-bold uppercase text-emerald-300">Sealed AttendanceState (EMP-101)</span>
+              <span id="att-ver" class="text-slate-400">v1</span>
+            </div>
+            <div class="flex flex-wrap gap-1">
+              <button id="st-Scheduled" onclick="setAttState('Scheduled')" class="state-pill px-2 py-1 rounded-lg font-mono text-[9px] font-bold bg-slate-900 border border-slate-700 text-slate-300">Scheduled</button>
+              <button id="st-CheckedIn" onclick="setAttState('CheckedIn')" class="state-pill active px-2 py-1 rounded-lg font-mono text-[9px] font-bold bg-slate-900 border border-slate-700 text-slate-300">CheckedIn</button>
+              <button id="st-OnBreak" onclick="setAttState('OnBreak')" class="state-pill px-2 py-1 rounded-lg font-mono text-[9px] font-bold bg-slate-900 border border-slate-700 text-slate-300">OnBreak</button>
+              <button id="st-CheckedOut" onclick="setAttState('CheckedOut')" class="state-pill px-2 py-1 rounded-lg font-mono text-[9px] font-bold bg-slate-900 border border-slate-700 text-slate-300">CheckedOut</button>
+              <button id="st-Regularized" onclick="setAttState('Regularized')" class="state-pill px-2 py-1 rounded-lg font-mono text-[9px] font-bold bg-slate-900 border border-slate-700 text-slate-300">Regularized</button>
+            </div>
+          </div>
+
+          <!-- Resilience, Write-Skew & Payroll -->
+          <div class="glass-card rounded-xl p-2.5 space-y-1.5 border-amber-400/30">
+            <div class="font-mono text-[9px] font-bold uppercase text-amber-300">Fault Resilience, CAS &amp; Exact Money (CO4–CO5)</div>
+            <button onclick="simTimeoutChaos()" class="w-full text-left px-2.5 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/45 text-[10px] font-bold text-amber-100 flex items-center justify-between">
+              <span>30% UnknownTimeoutOutcome Chaos</span><span class="font-mono text-[8.5px] text-amber-300">0 DUP</span>
+            </button>
+            <button onclick="toggleCircuitBreaker()" class="w-full text-left px-2.5 py-1.5 rounded-xl bg-slate-900/90 hover:bg-rose-500/20 border border-slate-700 text-[10px] font-bold text-slate-100 flex items-center justify-between">
+              <span>Toggle CircuitBreaker</span><span id="cb-pill" class="font-mono text-[8.5px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">CLOSED · UP</span>
+            </button>
+            <button onclick="simWriteSkew()" class="w-full text-left px-2.5 py-1.5 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/50 text-[10px] font-bold text-indigo-100 flex items-center justify-between">
+              <span>Concurrent Leave Write-Skew (Alice/Bob)</span><span class="font-mono text-[8.5px] text-indigo-300">CAS min=1</span>
+            </button>
+            <button onclick="simPayrollSaga()" class="w-full text-left px-2.5 py-1.5 rounded-xl bg-teal-500/20 hover:bg-teal-500/30 border border-teal-400/55 text-[10px] font-bold text-teal-100">
+              <div class="flex items-center justify-between"><span>PayrollCycleClosingSaga + Outbox</span><span class="font-mono text-[8.5px] text-teal-300">1 ERP</span></div>
+              <div class="font-mono text-[8.5px] text-teal-200/90 mt-0.5">550 mins = Rs 5700.00 / INR 570000 paise</div>
+            </button>
+          </div>
+        </div>
+
+        <!-- TAB 2: WELLNESS & AUTHORITY -->
+        <div id="lpane-well" class="lpane hidden flex-1 overflow-y-auto hud-scroll p-2.5 space-y-2.5">
+          <div class="glass-card rounded-xl p-2.5 space-y-1.5 border-cyan-400/35">
+            <div class="flex items-center justify-between font-mono text-[9.5px]">
+              <span class="font-extrabold uppercase text-cyan-300">All-Zone Wellness &amp; Disambiguation</span>
+              <span class="text-emerald-300">IMU + VLM</span>
+            </div>
+            <button onclick="simRunFast()" class="w-full text-left px-2.5 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/45 transition">
+              <div class="flex items-center justify-between"><span class="text-[10.5px] font-bold text-amber-100">Run Fast (High HR 148 / BP 142/90)</span><span class="font-mono text-[8.5px] text-emerald-300">Alice</span></div>
+              <div class="text-[9px] text-slate-300 mt-0.5">Sprints spine &rarr; IMU RUNNING + VLM &rarr; BENIGN_EXERTION_CLEARED.</div>
+            </button>
+            <button onclick="simLabLift()" class="w-full text-left px-2.5 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/45 transition">
+              <div class="flex items-center justify-between"><span class="text-[10.5px] font-bold text-sky-100">Heavy Lab Lifting (ZONE-LAB-A)</span><span class="font-mono text-[8.5px] text-sky-300">Bob</span></div>
+              <div class="text-[9px] text-slate-300 mt-0.5">Lifts Robotics Lab crate &rarr; BENIGN_WORK_EXERTION.</div>
+            </button>
+            <button onclick="simStationaryFine()" class="w-full text-left px-2.5 py-1.5 rounded-xl bg-orange-500/15 hover:bg-orange-500/25 border border-orange-400/45 transition">
+              <div class="flex items-center justify-between"><span class="text-[10.5px] font-bold text-orange-100">Stationary Idle (Verified Fine)</span><span class="font-mono text-[8.5px] text-orange-300">Bob</span></div>
+              <div class="text-[9px] text-slate-300 mt-0.5">Healthy vitals + relaxed posture &rarr; friendly reminder (no alarm).</div>
+            </button>
+            <button onclick="simWorkZoneCollapse()" class="w-full text-left px-2.5 py-1.5 rounded-xl bg-rose-600/25 hover:bg-rose-600/35 border border-rose-400/75 transition">
+              <div class="flex items-center justify-between"><span class="text-[10.5px] font-extrabold text-rose-50">Work-Zone Collapse (EMP-103 Rao)</span><span class="font-mono text-[8.5px] text-rose-200">TRIAGE</span></div>
+              <div class="text-[9px] text-rose-100/90 mt-0.5">Slumps at desk &rarr; Tall Red Beacon + Medical Triage Dispatch.</div>
+            </button>
+            <button onclick="togglePrivacyShield()" class="w-full text-left px-2.5 py-1.5 rounded-xl bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/55 transition">
+              <div class="flex items-center justify-between"><span class="text-[10.5px] font-bold text-violet-100">Personal Private Time (Alice)</span><span id="priv-pill" class="font-mono text-[8.5px] px-1.5 py-0.5 rounded bg-slate-950 text-violet-300">OFF</span></div>
+              <div class="text-[9px] text-slate-300 mt-0.5">Violet aura, 0 VLM calls, exits Gate A into OutsideDome.</div>
+            </button>
+          </div>
+
+          <!-- Authority Action Loop -->
+          <div class="glass-card rounded-xl p-2.5 space-y-1.5 border-indigo-400/35">
+            <div class="font-mono text-[9.5px] font-extrabold uppercase text-indigo-300">Authority Action Loop</div>
+            <div class="grid grid-cols-2 gap-1.5">
+              <button onclick="authorityVisualVlm()" class="py-1.5 px-2 rounded-xl text-[9.5px] font-bold bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/55 text-cyan-100">Verify via Live VLM</button>
+              <button onclick="authorityPhysicalCheck()" class="py-1.5 px-2 rounded-xl text-[9.5px] font-bold bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/55 text-indigo-100">Physical Check (SUP-01)</button>
+            </div>
+            <button onclick="authorityWatchAlert()" class="w-full py-1.5 px-2.5 rounded-xl text-[10px] font-bold bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/55 text-sky-100 flex items-center justify-between">
+              <span>Send Wristband Watch Alert</span><span class="font-mono text-[8.5px] text-cyan-300">CYAN RING</span>
+            </button>
+            <button onclick="authorityPaBroadcast()" class="w-full py-1.5 px-2.5 rounded-xl text-[10px] font-bold bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/55 text-emerald-100 flex items-center justify-between">
+              <span>Broadcast Zone PA Announcement</span><span class="font-mono text-[8.5px] text-emerald-300">3D WAVES</span>
+            </button>
+          </div>
+
+          <!-- Wristband LED Legend -->
+          <div class="glass-card rounded-xl p-2 grid grid-cols-2 gap-1 text-[9px] font-mono">
+            <div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-500"></span>Healthy / Cleared</div>
+            <div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-yellow-400"></span>High-HR Dual-Check</div>
+            <div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-cyan-400"></span>Watch Alert Pulse</div>
+            <div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-orange-500"></span>Idle Verified Fine</div>
+            <div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-red-500"></span>Medical Distress</div>
+            <div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-purple-500"></span>Privacy Shield</div>
+          </div>
+        </div>
+
+        <!-- TAB 3: PHYSICAL TROUBLES (6) -->
+        <div id="lpane-trb" class="lpane hidden flex-1 overflow-y-auto hud-scroll p-2.5 space-y-1.5"></div>
+
+        <!-- TAB 4: ANTI-CHEAT LAB (7) -->
+        <div id="lpane-cht" class="lpane hidden flex-1 overflow-y-auto hud-scroll p-2.5 space-y-1.5"></div>
+      </aside>
+
+      <!-- ================================================================
+           CENTER OVERLAYS (TOAST & DUAL-CHECK MEDICAL TRIAGE CARD)
+      ================================================================ -->
+      <div class="flex-1 min-w-0 relative pointer-events-none flex flex-col justify-between items-center px-1 gap-2">
+        <!-- Top Toast -->
+        <div id="center-toast" class="hidden pointer-events-auto glass-hud rounded-2xl px-4 py-2 max-w-xl w-full border-cyan-400/60 shadow-2xl flex items-start justify-between gap-2.5">
+          <div class="flex items-start gap-2.5 min-w-0">
+            <span id="ct-dot" class="w-2.5 h-2.5 rounded-full bg-cyan-400 mt-1 shrink-0"></span>
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span id="ct-title" class="font-mono text-[11px] font-extrabold uppercase text-white">LIVE</span>
+                <span id="ct-badge" class="font-mono text-[8.5px] px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-400/40">CO1</span>
+              </div>
+              <p id="ct-msg" class="text-[10.5px] text-slate-200 mt-0.5 leading-snug"></p>
+            </div>
+          </div>
+          <button onclick="hideToast()" class="px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-400 hover:text-white font-mono text-xs">&times;</button>
+        </div>
+
+        <!-- Dual-Verification & Medical Triage Decision Card -->
+        <div id="dual-card" class="hidden pointer-events-auto glass-hud rounded-2xl w-full max-w-[640px] mt-auto overflow-hidden border-2 border-cyan-400/80 shadow-2xl">
+          <div class="px-3.5 py-2 bg-slate-950/90 border-b border-slate-800 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span id="dc-dot" class="w-3 h-3 rounded-full bg-cyan-400 shrink-0"></span>
+              <div>
+                <div id="dc-title" class="font-mono text-[11px] font-extrabold text-white">DUAL-VERIFICATION CHECK</div>
+                <div id="dc-sub" class="font-mono text-[9px] text-slate-300">Wearable Vitals + IMU vs Cropped Qwen3-VL 4B</div>
+              </div>
+            </div>
+            <button onclick="closeDualCard()" class="px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 hover:text-white font-mono text-xs">&times;</button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 p-2.5 bg-slate-950/80">
+            <div class="glass-card rounded-xl p-2 border-cyan-400/35">
+              <div class="font-mono text-[8.5px] uppercase text-cyan-300 font-bold">1. Company Wearable Telemetry + IMU</div>
+              <div id="dc-wear" class="font-mono text-[10.5px] font-bold text-white mt-0.5"></div>
+              <div id="dc-imu" class="font-mono text-[9px] text-emerald-300 mt-0.5"></div>
+            </div>
+            <div class="glass-card rounded-xl p-2 border-violet-400/35">
+              <div class="font-mono text-[8.5px] uppercase text-violet-300 font-bold">2. Cropped Qwen3-VL 4B Visual Check</div>
+              <div id="dc-vlm" class="font-mono text-[10.5px] font-bold text-white mt-0.5"></div>
+              <div id="dc-vlm-sub" class="font-mono text-[9px] text-slate-300 mt-0.5"></div>
+            </div>
+          </div>
+          <div id="dc-actions" class="px-3.5 py-2 bg-slate-900/90 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2"></div>
+        </div>
+      </div>
+
+      <!-- ================================================================
+           RIGHT TELEMETRY & VLM INSPECTOR (SLIM, COLLAPSIBLE)
+      ================================================================ -->
+      <aside id="right-hud" class="hud-panel glass-hud rounded-2xl w-[335px] xl:w-[370px] pointer-events-auto flex flex-col overflow-hidden shrink-0">
+        <!-- Subject Focus Bar -->
+        <div class="p-2 border-b border-slate-800/90 bg-slate-950/75 space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="font-mono text-[9.5px] font-extrabold uppercase text-cyan-300">Live Subject &amp; VLM Inspector</span>
+            <span id="subj-led" class="font-mono text-[8.5px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/45 font-bold">LED: GREEN</span>
+          </div>
+          <div class="grid grid-cols-3 gap-1">
+            <button id="sbtn-alice" onclick="selectSubject('alice', true)" class="sbtn py-1 rounded-lg font-mono text-[9.5px] font-bold bg-cyan-500/25 border border-cyan-400/75 text-white">EMP-101 Alice</button>
+            <button id="sbtn-bob" onclick="selectSubject('bob', true)" class="sbtn py-1 rounded-lg font-mono text-[9.5px] font-bold bg-slate-900 border border-slate-700 text-slate-300">EMP-102 Bob</button>
+            <button id="sbtn-rao" onclick="selectSubject('rao', true)" class="sbtn py-1 rounded-lg font-mono text-[9.5px] font-bold bg-slate-900 border border-slate-700 text-slate-300">EMP-103 Rao</button>
+          </div>
+        </div>
+
+        <div class="flex-1 overflow-y-auto hud-scroll p-2.5 space-y-2 flex flex-col">
+          <!-- Interactive Smartwatch Haptic Preview -->
+          <div id="watch-card" class="hidden glass-card rounded-2xl p-2 border-2 border-cyan-400/75 bg-slate-950/95 space-y-1.5">
+            <div class="flex items-center justify-between">
+              <span class="font-mono text-[8.5px] font-extrabold uppercase text-cyan-300 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-cyan-400 animate-ping"></span>Smartwatch Haptic Alert</span>
+              <button onclick="closeWatchCard()" class="text-slate-400 hover:text-white font-mono text-xs">&times;</button>
+            </div>
+            <div class="flex items-center gap-2 bg-slate-900/90 border border-cyan-500/40 rounded-xl p-2">
+              <div class="w-9 h-9 rounded-full bg-cyan-500/20 border-2 border-cyan-400 flex items-center justify-center text-cyan-200 font-extrabold text-sm shrink-0">&#10003;</div>
+              <div class="min-w-0">
+                <div id="watch-emp-lbl" class="font-mono text-[9px] font-bold text-cyan-300">EMP-102 BOB · WRISTBAND</div>
+                <div class="text-[10.5px] font-bold text-white leading-tight">Health verified OK — please resume work in assigned zone.</div>
+              </div>
+            </div>
+            <button onclick="ackWatch()" class="w-full py-1 rounded-xl bg-cyan-500/25 hover:bg-cyan-500/40 border border-cyan-400/70 text-[10px] font-bold text-white">Acknowledge &amp; Resume Duty</button>
+          </div>
+
+          <!-- CAM-01 + Cropped Qwen3-VL 4B PiP -->
+          <div class="glass-card rounded-xl p-2 space-y-1.5 border-cyan-400/35">
+            <div class="flex items-center justify-between gap-1">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span id="pip-led" class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
+                <span class="font-mono text-[9px] font-extrabold text-white truncate">CAM-01 · EDGE + QWEN3-VL 4B</span>
+              </div>
+              <button id="sam2-btn" onclick="toggleSam2()" class="font-mono text-[8px] px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/55 text-emerald-200">SAM 2: ON</button>
+            </div>
+
+            <div class="relative rounded-xl overflow-hidden border border-slate-700 bg-slate-950 h-32">
+              <canvas id="vlm-canvas" class="w-full h-full block"></canvas>
+              <div class="pip-scan"></div>
+              <div class="absolute top-1 left-1 font-mono text-[7.5px] bg-slate-950/85 px-1.5 py-0.5 rounded text-cyan-300 border border-cyan-500/35">BoundingBox(120, 80, 224, 384)</div>
+              <div id="pip-track" class="absolute bottom-1 left-1 font-mono text-[7.5px] bg-emerald-950/90 px-1.5 py-0.5 rounded text-emerald-300 border border-emerald-500/40">TRK-BOTSORT-101 · OSNet Re-ID</div>
+            </div>
+
+            <!-- Live Scrolling Wearable ECG Waveform -->
+            <div class="relative rounded-xl overflow-hidden border border-slate-700 bg-slate-950 h-14">
+              <canvas id="ecg-canvas" class="w-full h-full block"></canvas>
+              <div id="ecg-lbl" class="absolute top-1 right-1 font-mono text-[8.5px] font-bold text-emerald-300 bg-slate-950/85 px-1.5 py-0.5 rounded">76 BPM · IMU: ACTIVE_TYPING</div>
+            </div>
+
+            <!-- 5 Wearable Telemetry Pills -->
+            <div class="grid grid-cols-5 gap-1 font-mono text-center">
+              <div class="bg-slate-950/90 border border-slate-800 rounded-lg py-1"><div class="text-[7px] text-slate-400">HR</div><div id="v-hr" class="text-[10px] font-extrabold text-emerald-300">76</div></div>
+              <div class="bg-slate-950/90 border border-slate-800 rounded-lg py-1"><div class="text-[7px] text-slate-400">BP</div><div id="v-bp" class="text-[9px] font-extrabold text-cyan-300">118/76</div></div>
+              <div class="bg-slate-950/90 border border-slate-800 rounded-lg py-1"><div class="text-[7px] text-slate-400">SpO2</div><div id="v-spo2" class="text-[10px] font-extrabold text-emerald-300">99%</div></div>
+              <div class="bg-slate-950/90 border border-slate-800 rounded-lg py-1"><div class="text-[7px] text-slate-400">TEMP</div><div id="v-temp" class="text-[9.5px] font-extrabold text-sky-300">36.7</div></div>
+              <div class="bg-slate-950/90 border border-slate-800 rounded-lg py-1"><div class="text-[7px] text-slate-400">IMU</div><div id="v-imu" class="text-[8px] font-extrabold text-amber-300 truncate px-0.5">ACTIVE</div></div>
+            </div>
+
+            <!-- Qwen3-VL 4B Live JSON -->
+            <div class="rounded-lg bg-slate-950/90 border border-slate-800 p-1.5">
+              <div class="flex items-center justify-between font-mono text-[8px] mb-0.5">
+                <span class="text-violet-300 font-bold">Qwen/Qwen3-VL-4B-Instruct JSON</span>
+                <span id="vlm-calls" class="text-emerald-300">vlm_calls: 1</span>
+              </div>
+              <pre id="vlm-json" class="font-mono text-[8.5px] leading-snug text-emerald-300 whitespace-pre-wrap break-all m-0">{"pace":"ACTIVE_STEADY","conf_bps":9400,"imu":"ACTIVE_TYPING_OR_LAB","verdict":"HEALTHY"}</pre>
+            </div>
+          </div>
+
+          <!-- Domain Event Console -->
+          <div class="glass-card rounded-xl p-2 flex-1 min-h-[120px] flex flex-col">
+            <div class="flex items-center justify-between mb-1">
+              <span class="font-mono text-[9px] font-bold uppercase text-slate-400">Live Domain Event Console</span>
+              <button onclick="clearLog()" class="font-mono text-[8.5px] text-slate-400 hover:text-cyan-300">Clear</button>
+            </div>
+            <div id="event-log" class="flex-1 font-mono text-[9px] leading-snug bg-slate-950/90 border border-slate-800 rounded-lg p-2 overflow-y-auto hud-scroll space-y-1 max-h-44"></div>
+          </div>
+        </div>
+
+        <!-- Bottom Status Footer -->
+        <div class="px-2.5 py-1.5 border-t border-slate-800/90 bg-slate-950/90 grid grid-cols-3 gap-1 font-mono text-center text-[8.5px]">
+          <div><span class="text-slate-400">HEALTH:</span> <span id="tel-health" class="text-emerald-300 font-bold">UP</span></div>
+          <div><span class="text-slate-400">PAY:</span> <span class="text-amber-300 font-bold">570000p</span></div>
+          <div><span class="text-slate-400">STAFF:</span> <span class="text-cyan-300 font-bold">24 Live</span></div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Bottom Hint Pill -->
+    <footer class="pointer-events-none flex justify-center">
+      <div class="glass-hud rounded-full px-3.5 py-0.5 pointer-events-auto text-[9.5px] font-mono text-slate-300 flex items-center gap-2.5 flex-wrap justify-center">
+        <span class="text-cyan-300 font-bold">Gate A at Virtual Dome Threshold (z = +28)</span>
+        <span class="text-slate-600">|</span>
+        <span>Hover Any of 24 Staff for Live Status · Drag Orbit · Right-Drag Pan · Scroll Zoom</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- ==================== 4-TAB DOCS & 41/41 PROOF MODAL ==================== -->
+  <div id="proof-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/85 backdrop-blur-md p-3 sm:p-5">
+    <div class="glass-hud rounded-3xl w-full max-w-5xl max-h-[88vh] flex flex-col overflow-hidden border-cyan-400/45 shadow-2xl">
+      <div class="px-5 py-3.5 border-b border-slate-800 bg-slate-950/85 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-base font-extrabold text-white flex items-center gap-2 flex-wrap">
+            <span>25CS2205E Architecture Proof &amp; Technical Dossier</span>
+            <span class="font-mono text-xs px-2 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-400/45">41/41 JUnit 6.0.3 Passing</span>
+          </h2>
+          <p class="text-[11px] text-slate-400">Pure Java 21 Modular Monolith · Maven 3.9.12 · Zero External Frameworks · 6 Isolated Bounded Contexts</p>
+        </div>
+        <button onclick="closeProofModal()" class="px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-mono border border-slate-700">Close [ESC]</button>
+      </div>
+
+      <div class="px-5 pt-2 border-b border-slate-800 flex items-center gap-1.5 flex-wrap bg-slate-900/60">
+        <button id="pm-ptab-a" onclick="switchProofTab('ptab-a')" class="pmbtn px-3 py-2 text-xs font-bold rounded-t-xl border-b-2 border-cyan-400 text-cyan-300 bg-cyan-500/10">A. 41/41 JUnit 6.0.3</button>
+        <button id="pm-ptab-b" onclick="switchProofTab('ptab-b')" class="pmbtn px-3 py-2 text-xs font-bold rounded-t-xl border-b-2 border-transparent text-slate-400 hover:text-white">B. 50x HLD &amp; ADR-001–012</button>
+        <button id="pm-ptab-c" onclick="switchProofTab('ptab-c')" class="pmbtn px-3 py-2 text-xs font-bold rounded-t-xl border-b-2 border-transparent text-slate-400 hover:text-white">C. Edge GPU &rarr; Qwen3-VL 4B SVG</button>
+        <button id="pm-ptab-d" onclick="switchProofTab('ptab-d')" class="pmbtn px-3 py-2 text-xs font-bold rounded-t-xl border-b-2 border-transparent text-slate-400 hover:text-white">D. Pure Java 21 Modular Monolith</button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto hud-scroll p-5 space-y-4">
+        <!-- Tab A -->
+        <div id="ptab-a" class="pmpane space-y-3">
+          <div class="glass-card rounded-2xl overflow-hidden">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-slate-900/90 text-slate-400 font-mono text-[10px] uppercase">
+                <tr><th class="px-4 py-2">JUnit Jupiter 6.0.3 Suite</th><th class="px-3 py-2">Count</th><th class="px-4 py-2">Verified Invariants &amp; Drills</th><th class="px-4 py-2">Result</th></tr>
+              </thead>
+              <tbody class="divide-y divide-slate-800 text-slate-200">
+                <tr><td class="px-4 py-2 font-mono text-cyan-300">Co1DomainAndInvariantsTest</td><td class="px-3 py-2 font-mono font-bold">7</td><td class="px-4 py-2">Sealed 6-state AttendanceState, Money Math.*Exact, WorkWindow [start,end), Employee defensive copies.</td><td class="px-4 py-2"><span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[10px]">7/7 PASS</span></td></tr>
+                <tr><td class="px-4 py-2 font-mono text-cyan-300">Co2ContractsAndLspTest</td><td class="px-3 py-2 font-mono font-bold">10</td><td class="px-4 py-2">ShiftEligibilityPolicy DbC (@pre/@post/@invariant) across 3 policies + SaboteurPolicy LSP trap.</td><td class="px-4 py-2"><span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[10px]">10/10 PASS</span></td></tr>
+                <tr><td class="px-4 py-2 font-mono text-cyan-300">Co3PatternsAndAclTest</td><td class="px-3 py-2 font-mono font-bold">5</td><td class="px-4 py-2">LegacyBiometricCsvAdapter ACL, 4-Decorator pipeline, RegularizationApprovalChain, PayrollExportFacade.</td><td class="px-4 py-2"><span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[10px]">5/5 PASS</span></td></tr>
+                <tr><td class="px-4 py-2 font-mono text-cyan-300">Co4FaultResilienceChaosTest</td><td class="px-3 py-2 font-mono font-bold">5</td><td class="px-4 py-2">30% 3-mode chaos, UnknownTimeoutOutcome -> IdempotencyStore replay, CircuitBreaker &amp; Saga compensation.</td><td class="px-4 py-2"><span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[10px]">5/5 PASS</span></td></tr>
+                <tr><td class="px-4 py-2 font-mono text-cyan-300">Co5ConcurrencyAndAuditTest</td><td class="px-3 py-2 font-mono font-bold">6</td><td class="px-4 py-2">DepartmentShiftRoster Write-Skew CAS, ShiftSwapCoordinator lock order, @ThreadSafeState reflection scan.</td><td class="px-4 py-2"><span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[10px]">6/6 PASS</span></td></tr>
+                <tr><td class="px-4 py-2 font-mono text-cyan-300">Co6ArchitectureAndObservabilityTest</td><td class="px-3 py-2 font-mono font-bold">3</td><td class="px-4 py-2">0 cross-context imports AST scan, banned API checks (Serializable, parallelStream, double Money), HealthRegistry.</td><td class="px-4 py-2"><span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[10px]">3/3 PASS</span></td></tr>
+                <tr><td class="px-4 py-2 font-mono text-cyan-300">SmartDomeAndVisionFrameworkTest</td><td class="px-3 py-2 font-mono font-bold">5</td><td class="px-4 py-2">VirtualDome, PersonalTimeLedger, Dual-Verification Vitals+VLM triage, PrivacyGatedVisualMonitoringProxy (0 VLM calls).</td><td class="px-4 py-2"><span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[10px]">5/5 PASS</span></td></tr>
+                <tr class="bg-emerald-950/35 font-bold"><td class="px-4 py-2.5 font-mono text-white">TOTAL VERIFIED SUITE</td><td class="px-3 py-2.5 font-mono text-emerald-300">41</td><td class="px-4 py-2.5 text-emerald-100">JDK 21 + Maven 3.9.12 (`run-tests.cmd` &amp; `run-demo.cmd -ea`)</td><td class="px-4 py-2.5"><span class="px-2 py-0.5 rounded bg-emerald-500/30 text-emerald-200 font-mono text-[10px]">41/41 PASS</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab B -->
+        <div id="ptab-b" class="pmpane hidden space-y-3">
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-2 font-mono">
+            <div class="glass-card rounded-xl p-3"><div class="text-xl font-extrabold text-cyan-300">500,000</div><div class="text-[10px] text-slate-300">50x Scale Employees</div></div>
+            <div class="glass-card rounded-xl p-3"><div class="text-xl font-extrabold text-emerald-300">~1,667 RPS</div><div class="text-[10px] text-slate-300">Peak Morning Gate Burst</div></div>
+            <div class="glass-card rounded-xl p-3"><div class="text-xl font-extrabold text-amber-300">570000L</div><div class="text-[10px] text-slate-300">Exact long Paise (Rs 5700)</div></div>
+            <div class="glass-card rounded-xl p-3"><div class="text-xl font-extrabold text-violet-300">0 VLM Calls</div><div class="text-[10px] text-slate-300">Hard Personal Time Cutoff</div></div>
+          </div>
+          <div id="adr-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2"></div>
+        </div>
+
+        <!-- Tab C: SVG Pipeline -->
+        <div id="ptab-c" class="pmpane hidden">
+          <div class="glass-card rounded-2xl p-4 overflow-x-auto">
+            <svg viewBox="0 0 920 270" class="w-full min-w-[700px] h-auto" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <marker id="a1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1L10 5L0 9z" fill="#38bdf8"/></marker>
+                <marker id="a2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1L10 5L0 9z" fill="#a855f7"/></marker>
+              </defs>
+              <rect x="4" y="4" width="912" height="262" rx="14" fill="#060c18" stroke="#1e3a5f" stroke-width="1.5"/>
+              <rect x="20" y="34" width="160" height="86" rx="12" fill="#0f172a" stroke="#10b981" stroke-width="1.8"/>
+              <text x="100" y="56" fill="#34d399" font-size="11" font-family="JetBrains Mono" font-weight="700" text-anchor="middle">EDGE GPU (CAM-01)</text>
+              <text x="100" y="75" fill="#e2e8f0" font-size="10" font-family="Inter" text-anchor="middle">YOLO26 / RF-DETR</text>
+              <text x="100" y="91" fill="#e2e8f0" font-size="10" font-family="Inter" text-anchor="middle">BoT-SORT + OSNet Re-ID</text>
+              <text x="100" y="108" fill="#6ee7b7" font-size="9" font-family="JetBrains Mono" text-anchor="middle">+ SAM 2 / EdgeTAM Mask</text>
+
+              <rect x="218" y="34" width="150" height="86" rx="12" fill="#0f172a" stroke="#38bdf8" stroke-width="1.8"/>
+              <text x="293" y="58" fill="#38bdf8" font-size="11" font-family="JetBrains Mono" font-weight="700" text-anchor="middle">ROI CROPPER</text>
+              <text x="293" y="78" fill="#e2e8f0" font-size="9.5" font-family="JetBrains Mono" text-anchor="middle">BBox(120,80,224,384)</text>
+              <text x="293" y="98" fill="#94a3b8" font-size="9.5" font-family="Inter" text-anchor="middle">~86% Less VLM Tokens</text>
+
+              <rect x="406" y="34" width="170" height="86" rx="12" fill="#170d2c" stroke="#a855f7" stroke-width="2"/>
+              <text x="491" y="58" fill="#c084fc" font-size="11" font-family="JetBrains Mono" font-weight="700" text-anchor="middle">PRIVACY PROXY</text>
+              <text x="491" y="78" fill="#f3e8ff" font-size="10" font-family="Inter" text-anchor="middle">OnPersonalPrivateTime?</text>
+              <text x="491" y="98" fill="#c084fc" font-size="9" font-family="JetBrains Mono" text-anchor="middle">YES -> 0 VLM Calls</text>
+
+              <rect x="614" y="34" width="142" height="86" rx="12" fill="#131029" stroke="#818cf8" stroke-width="2"/>
+              <text x="685" y="58" fill="#a5b4fc" font-size="11" font-family="JetBrains Mono" font-weight="700" text-anchor="middle">QWEN3-VL 4B</text>
+              <text x="685" y="78" fill="#e2e8f0" font-size="9.5" font-family="Inter" text-anchor="middle">Local Open-Source ACL</text>
+              <text x="685" y="98" fill="#34d399" font-size="9" font-family="JetBrains Mono" text-anchor="middle">Structured JSON</text>
+
+              <rect x="784" y="34" width="116" height="86" rx="12" fill="#0f172a" stroke="#f59e0b" stroke-width="1.8"/>
+              <text x="842" y="58" fill="#fbbf24" font-size="10.5" font-family="JetBrains Mono" font-weight="700" text-anchor="middle">DUAL-CHECK</text>
+              <text x="842" y="78" fill="#e2e8f0" font-size="9.5" font-family="Inter" text-anchor="middle">+ Wearable IMU</text>
+              <text x="842" y="98" fill="#6ee7b7" font-size="9" font-family="JetBrains Mono" text-anchor="middle">Fine vs Triage</text>
+
+              <rect x="406" y="162" width="170" height="78" rx="12" fill="#1a102b" stroke="#a855f7" stroke-dasharray="5 3" stroke-width="1.6"/>
+              <text x="491" y="186" fill="#d8b4fe" font-size="10" font-family="JetBrains Mono" font-weight="700" text-anchor="middle">PrivacyRedactedFrame</text>
+              <text x="491" y="205" fill="#e9d5ff" font-size="9.5" font-family="Inter" text-anchor="middle">DOME_EXIT / RE_ENTRY only</text>
+              <text x="491" y="224" fill="#c084fc" font-size="9" font-family="JetBrains Mono" text-anchor="middle">Work Pings: sent=false</text>
+
+              <rect x="614" y="162" width="286" height="78" rx="12" fill="#0b1f2a" stroke="#06b6d4" stroke-width="1.8"/>
+              <text x="757" y="185" fill="#22d3ee" font-size="10.5" font-family="JetBrains Mono" font-weight="700" text-anchor="middle">AUTHORITY &amp; MEDICAL LOOP</text>
+              <text x="757" y="205" fill="#e2e8f0" font-size="9.5" font-family="Inter" text-anchor="middle">Running -> BENIGN_EXERTION_CLEARED</text>
+              <text x="757" y="224" fill="#fda4af" font-size="9" font-family="JetBrains Mono" text-anchor="middle">Watch Alert · PA Waves · Medical Triage</text>
+
+              <line x1="180" y1="77" x2="214" y2="77" stroke="#38bdf8" stroke-width="2" marker-end="url(#a1)"/>
+              <line x1="368" y1="77" x2="402" y2="77" stroke="#38bdf8" stroke-width="2" marker-end="url(#a1)"/>
+              <line x1="576" y1="77" x2="610" y2="77" stroke="#38bdf8" stroke-width="2" marker-end="url(#a1)"/>
+              <line x1="756" y1="77" x2="780" y2="77" stroke="#38bdf8" stroke-width="2" marker-end="url(#a1)"/>
+              <line x1="491" y1="120" x2="491" y2="158" stroke="#a855f7" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#a2)"/>
+              <line x1="842" y1="120" x2="842" y2="158" stroke="#38bdf8" stroke-width="2" marker-end="url(#a1)"/>
+            </svg>
+          </div>
+        </div>
+
+        <!-- Tab D: Pure Java 21 Modular Monolith -->
+        <div id="ptab-d" class="pmpane hidden space-y-3">
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+            <div class="glass-card rounded-xl p-3 border-cyan-400/35"><div class="font-mono text-cyan-300 font-bold mb-1">1. workforce</div><p class="text-slate-300">Immutable Employee records, HealthRiskProfile, assignedWorkZoneId, and ShiftSchedule cross-field Builder.</p></div>
+            <div class="glass-card rounded-xl p-3 border-blue-400/35"><div class="font-mono text-blue-300 font-bold mb-1">2. attendance</div><p class="text-slate-300">Sealed 6-state AttendanceState, LegacyBiometricCsvAdapter ACL, 4-stage Decorator stack, 3-species AttendanceFailure.</p></div>
+            <div class="glass-card rounded-xl p-3 border-amber-400/35"><div class="font-mono text-amber-300 font-bold mb-1">3. compliance</div><p class="text-slate-300">DepartmentShiftRoster optimistic CAS Write-Skew guard, RegularizationApprovalChain, deadlock-free ShiftSwapCoordinator.</p></div>
+            <div class="glass-card rounded-xl p-3 border-teal-400/35"><div class="font-mono text-teal-300 font-bold mb-1">4. payroll</div><p class="text-slate-300">Exact long minorUnits Money (Math.*Exact), OvertimePolicy, PayrollCycleClosingSaga &amp; OutboxRelayService -> ERP ACL.</p></div>
+            <div class="glass-card rounded-xl p-3 border-sky-400/35"><div class="font-mono text-sky-300 font-bold mb-1">5. spatial</div><p class="text-slate-300">VirtualDome, CircularBoundary (2.5m hysteresis), IdentificationSignal (BLE/RFID/Wearable IMU), PersonalTimeLedger.</p></div>
+            <div class="glass-card rounded-xl p-3 border-violet-400/35"><div class="font-mono text-violet-300 font-bold mb-1">6. vision</div><p class="text-slate-300">BoundingBox crops, EdgeDetectionPipelineSpec, PrivacyGatedVisualMonitoringProxy (0 VLM on personal time), Qwen3-VL ACL.</p></div>
+          </div>
+          <div class="glass-card rounded-xl p-3 text-xs text-emerald-200 border-emerald-400/40 font-mono">
+            STRICT GUARDRAILS VERIFIED: 0 Cross-Context Imports (only bootstrap.CompositionRoot wires contexts) · 100% @ThreadSafeState reflection coverage · 0 Serializable · 0 parallelStream() · 0 float/double in Money.
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== EMBEDDED JAVA 21 CODE TWIN QUICK-VIEW MODAL ==================== -->
+  <div id="twin-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/85 backdrop-blur-md p-3 sm:p-5">
+    <div class="glass-hud rounded-3xl w-full max-w-4xl max-h-[86vh] flex flex-col overflow-hidden border-indigo-400/50 shadow-2xl">
+      <div class="px-5 py-3.5 border-b border-slate-800 bg-slate-950/85 flex items-center justify-between gap-2">
+        <div>
+          <h2 class="text-base font-extrabold text-white">Java 21 Architecture X-Ray &amp; Code Quick-View</h2>
+          <p class="text-[11px] text-indigo-300 font-mono">bootstrap.CompositionRoot -> 6 Isolated Bounded Contexts (Standalone Fallback for architecture-3d.html)</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <a href="architecture-3d.html" class="px-3 py-1 rounded-xl bg-indigo-500/30 border border-indigo-400 text-xs font-bold text-white hover:bg-indigo-500/45">Open Full architecture-3d.html</a>
+          <button onclick="closeCodeTwin()" class="px-3 py-1 rounded-xl bg-slate-800 text-xs font-mono text-slate-200 border border-slate-700">Close</button>
+        </div>
+      </div>
+      <div class="flex-1 overflow-y-auto hud-scroll p-4 grid grid-cols-1 md:grid-cols-2 gap-3 font-mono text-[10.5px]">
+        <div class="glass-card rounded-xl p-3 space-y-1.5 border-cyan-400/35">
+          <div class="text-cyan-300 font-bold">1. Ordered 4-Decorator Stack (CompositionRoot.java)</div>
+          <pre class="bg-slate-950 p-2.5 rounded-lg text-slate-200 overflow-x-auto m-0 leading-relaxed">IngestionPort pipe = new MetricsIngestionDecorator(
+  new RetryableIngestionDecorator(retryPolicy,
+    new CircuitBreakingIngestionDecorator(cb,
+      new IdempotentIngestionDecorator(store, svc))));
+// Timeout replay hits IdempotencyStore -> 0 duplicates</pre>
+        </div>
+        <div class="glass-card rounded-xl p-3 space-y-1.5 border-amber-400/35">
+          <div class="text-amber-300 font-bold">2. Write-Skew CAS Guard (DepartmentShiftRoster.java)</div>
+          <pre class="bg-slate-950 p-2.5 rounded-lg text-slate-200 overflow-x-auto m-0 leading-relaxed">@ThreadSafeState("synchronized(this) + version CAS")
+public synchronized Result&lt;Long, Failure&gt; approveLeave(
+    EmployeeId id, long expectedVersion) {
+  if (version != expectedVersion) return err(CAS_CONFLICT);
+  if (active.size() - 1 &lt; minStaff) return err(MIN_STAFF);
+  active.remove(id); return ok(++version);
+}</pre>
+        </div>
+        <div class="glass-card rounded-xl p-3 space-y-1.5 border-emerald-400/35">
+          <div class="text-emerald-300 font-bold">3. False-Alarm Disambiguation (Wearable IMU + Qwen3-VL)</div>
+          <pre class="bg-slate-950 p-2.5 rounded-lg text-slate-200 overflow-x-auto m-0 leading-relaxed">if (w.heartRateBpm() &gt; 135 &amp;&amp; w.imu() == RUNNING
+    &amp;&amp; vlm.posture() == JOGGING_OR_BRISK_MOVEMENT) {
+  return WellnessVerdict.BENIGN_EXERTION_CLEARED;
+}
+if (w.imu() == FALL_OR_IMPACT || vlm.isSlumped())
+  return medicalPort.dispatchTriage(emp, urgencyTier);</pre>
+        </div>
+        <div class="glass-card rounded-xl p-3 space-y-1.5 border-violet-400/35">
+          <div class="text-violet-300 font-bold">4. Hard Privacy Cutoff (PrivacyGatedVisualMonitoringProxy)</div>
+          <pre class="bg-slate-950 p-2.5 rounded-lg text-slate-200 overflow-x-auto m-0 leading-relaxed">public VisualPaceAssessment assess(EmployeeId id, Frame f) {
+  if (spatial.isOnPersonalPrivateTime(id)) {
+    return new PrivacyRedactedFrame(id, f.at()); // 0 VLM
+  }
+  return vlmHttpAcl.analyzeCrop(f.croppedUri(), f.bbox());
+}</pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== THREE.JS ARCHITECTURAL CAMPUS & SIMULATION ENGINE ==================== -->
+  <script>
+    (function () {
+      'use strict';
+
+      /* =================================================================
+         1. DATA: CHAPTERS, 6 TROUBLES, 7 ANTI-CHEAT, 12 ADRS
+      ================================================================= */
+      const CHAPTERS = [
+        { co: 'CO1', title: 'CO1 · Sealed AttendanceState & Exact Money', cam: 'gate',
+          cue: 'Gate A straddles the front Virtual Dome threshold (z=+28); raw CSV frames pass 4 concentric shields into exact integer-paise Money records.',
+          run: () => { triggerGateCheckIn('RFID Card'); setAttState('CheckedIn'); } },
+        { co: 'CO2', title: 'CO2 · Shift DbC Contracts & Running Disambiguation', cam: 'overview',
+          cue: 'ShiftEligibilityPolicy obeys DbC contracts (tested against SaboteurPolicy); continuous all-zone IMU + VLM suppresses running false alarms.',
+          run: () => { simRunFast(); } },
+        { co: 'CO3', title: 'CO3 · 4-Decorator Pipeline & Approval Chain', cam: 'gate',
+          cue: 'Metrics -> Retry -> CircuitBreaker -> Idempotent wrap AttendanceService; missed punches heal cleanly via RegularizationApprovalChain.',
+          run: () => { triggerGateCheckIn('Mobile BLE'); } },
+        { co: 'CO4', title: 'CO4 · 30% Timeout Chaos, CB & Outbox Saga', cam: 'gate',
+          cue: 'UnknownTimeoutOutcome replays safely via IdempotencyStore (v1, 0 duplicates); PayrollCycleClosingSaga + Outbox settles 1 ERP credit.',
+          run: () => { simTimeoutChaos(); } },
+        { co: 'CO5', title: 'CO5 · Leave Write-Skew CAS & @ThreadSafeState', cam: 'overview',
+          cue: 'Alice & Bob collide on DepartmentShiftRoster(min=1); optimistic CAS approves Alice (v1) and rejects Bob without SERIALIZABLE locks.',
+          run: () => { simWriteSkew(); } },
+        { co: 'CO6', title: 'CO6 · Bounded Contexts, Privacy Shield & Qwen3-VL 4B', cam: 'cam01',
+          cue: '6 isolated contexts with 0 cross-imports; Personal Private Time blanks CAM-01 into PrivacyRedactedFrame with 0 VLM calls.',
+          run: () => { setCam('cam01'); authorityVisualVlm(); } },
+      ];
+
+      const TROUBLES = [
+        { id: 1, title: '1. Morning Gate Wi-Fi Timeout', tag: 'CO4 · Idempotent',
+          desc: 'UnknownTimeoutOutcome drops ACK after commit; retry hits IdempotencyStore -> idempotentReplay=true, 0 duplicate punches.',
+          run: () => simTimeoutChaos() },
+        { id: 2, title: '2. Forgotten ID / Dead Wearable', tag: 'spatial · Fusion',
+          desc: 'Multi-signal IdentificationSignal fusion seamlessly authenticates via Mobile BLE + RFID + Wearable at Gate A.',
+          run: () => { triggerGateCheckIn('Mobile BLE'); showToast('MULTI-SIGNAL FUSION VERIFIED', 'RFID absent -> Mobile BLE + Wearable fused at Gate A threshold seamlessly.', 'IdentificationSignal', 'cyan'); } },
+        { id: 3, title: '3. 09:00 AM Queue Backpressure', tag: 'CO5 · ~1,667 RPS',
+          desc: '60% arrive in 15 min -> BiometricIngestionPipeline bounded queue throttles via BackpressureQueueSaturated with 0 OOM crashes.',
+          run: () => { setCam('gate'); pulseGateRings(0xf59e0b); logEvent('attendance', 'Burst 1,667 RPS -> BiometricIngestionPipeline bounded queue engaged (safe backpressure).', 'amber'); showToast('BOUNDED QUEUE BACKPRESSURE', 'Peak 09:00 AM rush absorbed gracefully without thread starvation.', '50x Scale', 'amber'); } },
+        { id: 4, title: '4. Edge-of-Dome 2.5m Hysteresis', tag: 'spatial · Circular',
+          desc: 'CircularBoundary + STATIONARY_RADIUS_METERS (2.5m) absorbs noisy indoor BLE jitter without spamming false exits.',
+          run: () => { selectSubject('alice', true); logEvent('spatial', 'BLE jitter ±1.6m near dome boundary absorbed by 2.5m hysteresis — 0 false exits.', 'emerald'); showToast('2.5m HYSTERESIS APPLIED', 'Sub-2.5m coordinate jitter near Virtual Dome perimeter safely absorbed.', 'spatial', 'emerald'); } },
+        { id: 5, title: '5. Missed Punch Regularization Chain', tag: 'CO3 · Chain',
+          desc: 'RegularizationApprovalChain (PassedPayrollFreezeGuard -> TeamLead -> HRCompliance) heals terminal outages cleanly.',
+          run: () => { setAttState('Regularized'); flashRoster(0x10b981); logEvent('compliance', 'RegularizationApprovalChain approved: FreezeGuard -> TeamLead -> HRCompliance.', 'emerald'); showToast('REGULARIZATION CHAIN APPROVED', 'Missed punch resolved cleanly without unsafe manual DB edits.', 'CO3 Chain', 'emerald'); } },
+        { id: 6, title: '6. Workplace Medical Distress', tag: 'CO2 · Dual-Check',
+          desc: 'All-Zone Dual-Check correlates Wearable Vitals/IMU + Cropped Qwen3-VL 4B -> Medical Team urgency triage dispatch.',
+          run: () => simWorkZoneCollapse() },
+      ];
+
+      const ANTICHEATS = [
+        { id: 1, title: '1. Buddy Punching Re-ID Mismatch', tag: 'OSNet Re-ID',
+          desc: 'Proxy RFID tap without co-present BLE/Wearable + CAM-ENTRY OSNet Re-ID mismatch -> UnidentifiedSubject rejected.',
+          run: () => { setCam('gate'); pulseGateRings(0xef4444); updatePip('unid', 0, '—', 0, 0, 'NONE', 'UNIDENTIFIED_SUBJECT', 'CAM-ENTRY-ALERT'); logEvent('vision', 'BUDDY PUNCH BLOCKED: Proxy RFID + missing BLE/Wearable + OSNet Re-ID mismatch -> UnidentifiedSubject!', 'rose'); showToast('BUDDY PUNCHING DEFEATED', 'Co-present BLE/Wearable missing & CAM-ENTRY OSNet Re-ID rejected proxy card tap.', 'UnidentifiedSubject', 'rose'); } },
+        { id: 2, title: '2. Tap-and-Vanish Out-of-Zone', tag: 'OutOfAssignedZone',
+          desc: 'Clocks in at Gate A then hides in Courtyard -> VirtualDome emits OutOfAssignedZoneAlert & starts dual-verified dwell timer.',
+          run: () => { simStationaryFine(); logEvent('spatial', 'TAP-AND-VANISH: EMP-102 left ZONE-MAIN for Courtyard -> OutOfAssignedZoneAlert.', 'amber'); } },
+        { id: 3, title: '3. Ghost Wearable Left on Desk', tag: 'Empty Chair VLM',
+          desc: 'Stationary band left on desk while staff slips away -> Qwen3-VL 4B sees empty chair + SAM 2 flags ArbitraryObjectTracked.',
+          run: () => { setCam('cam01'); updatePip('ghost', 0, '0/0', 0, 23.4, 'STATIONARY', 'ARBITRARY_OBJECT_TRACKED', 'SAM2-WATCH-09'); logEvent('vision', 'GHOST WEARABLE SPOOF CAUGHT: Stationary band contradicted by empty chair in Qwen3-VL + SAM 2!', 'rose'); showToast('GHOST WEARABLE SPOOF DEFEATED', 'Empty chair in Qwen3-VL 4B + SAM 2 mask exposed unattended desk wearable.', 'SAM 2 + VLM', 'rose'); } },
+        { id: 4, title: '4. SAM 2 Prop Decoy Tracking', tag: 'EdgeTAM',
+          desc: 'Jacket/prop draped on chair -> SAM 2 / EdgeTAM segments arbitrary object and Qwen3-VL rejects non-human decoy.',
+          run: () => { setCam('cam01'); STATE.sam2On = true; updateSam2Btn(); updatePip('prop', 0, '—', 0, 0, 'STATIONARY', 'PROP_DECOY_REJECTED', 'SAM2-PROP-04'); logEvent('vision', 'PROP DECOY BLOCKED: SAM 2 / EdgeTAM segmented non-human silhouette; decoy rejected.', 'rose'); showToast('PROP DECOY NEUTRALIZED', 'SAM 2 / EdgeTAM arbitrary-object segmentation exposed chair prop decoy.', 'EdgeTAM', 'rose'); } },
+        { id: 5, title: '5. Personal Break Allowance Cap', tag: 'CO1 · Ledger',
+          desc: 'PersonalTimeLedger enforces 0 <= consumed <= 45m, blocks double-start & mandates DOME_EXIT / DOME_RE_ENTRY notes.',
+          run: () => { logEvent('spatial', 'BREAK ABUSE BLOCKED: PersonalTimeLedger rejected double-start (45/45m daily cap enforced).', 'violet'); showToast('BREAK ALLOWANCE CAP ENFORCED', 'PersonalTimeLedger strictly enforces daily allowance & boundary logs.', 'PersonalTimeLedger', 'violet'); } },
+        { id: 6, title: '6. Concurrent Leave Write-Skew', tag: 'CO5 · CAS',
+          desc: 'Simultaneous Alice & Bob leave collusion -> DepartmentShiftRoster CAS keeps minStaff=1 intact.',
+          run: () => simWriteSkew() },
+        { id: 7, title: '7. Post-Freeze Payroll Tampering', tag: 'CO4 · Outbox',
+          desc: 'PassedPayrollFreezeGuard rejects retroactive edits; OutboxMessageId deduplicates ERP payouts.',
+          run: () => { simPayrollSaga(); logEvent('compliance', 'POST-FREEZE TAMPERING BLOCKED by PassedPayrollFreezeGuard; ERP credit deduplicated.', 'emerald'); } },
+      ];
+
+      const ADRS = [
+        ['ADR-001', 'CO1', 'Sealed 6-State AttendanceState', 'Compile-time exhaustive state transitions eliminate 32 illegal boolean combinations.'],
+        ['ADR-002', 'CO1', 'Exact long Paise Money', 'Integer minorUnits + Math.*Exact prevents floating-point drift and silent overflow.'],
+        ['ADR-003', 'CO2', 'ShiftEligibilityPolicy DbC', 'Standard, Flexible & StrictPlant policies verified against SaboteurPolicy LSP trap.'],
+        ['ADR-004', 'CO3', 'LegacyBiometricCsvAdapter ACL', 'Translates raw GATE-A CSV frames into typed commands without leaking hardware schemas.'],
+        ['ADR-005', 'CO3', 'Ordered 4-Decorator Pipeline', 'Metrics -> Retry -> CircuitBreaker -> Idempotent guarantees deduplicated timeout replays.'],
+        ['ADR-006', 'CO4', '3-Species Failure & Chaos', 'Explicit UnknownTimeoutOutcome proven under 30% 3-mode network chaos tests.'],
+        ['ADR-007', 'CO4', 'PayrollCycleClosingSaga + Outbox', 'Reverse compensation + OutboxMessageId deduplication prevents double ERP payouts.'],
+        ['ADR-008', 'CO5', 'DepartmentShiftRoster CAS', 'Optimistic version guard prevents concurrent leave Write Skew without DB locks.'],
+        ['ADR-009', 'CO5', 'Canonical Lock Order Swaps', 'ShiftSwapCoordinator acquires locks ordered by EmployeeId.compareTo (deadlock-free).'],
+        ['ADR-010', 'CO6', 'Pure Java 21 Modular Monolith', '6 isolated bounded contexts + shared kernel; 0 cross-context imports AST-verified.'],
+        ['ADR-011', 'spatial', 'All-Zone Dual-Check Wellness', 'Correlates Wearable HR/BP/SpO2/IMU with cropped VLM to suppress running false alarms.'],
+        ['ADR-012', 'vision', 'PrivacyProxy -> Cropped Qwen3-VL', 'PersonalTime returns PrivacyRedactedFrame (0 VLM calls); only crops hit local VLM.'],
+      ];
+
+      /* =================================================================
+         2. RUNTIME STATE
+      ================================================================= */
+      const STATE = {
+        leftOpen: true, rightOpen: true,
+        chapterIdx: 0, chPlaying: false, chTimer: null,
+        attState: 'CheckedIn', attVer: 1,
+        circuitOpen: false, privacyOn: false, sam2On: true,
+        selectedSubject: 'alice',
+        alertAgentKey: null, // Ensures active alert responder/subject is prioritized in max-4 pills
+        pipMode: 'normal', pipHr: 76, pipBp: '118/76', pipSpo2: 99, pipTemp: 36.7, pipImu: 'ACTIVE_TYPING_OR_LAB',
+        triageStage: null, triageTier: null,
+      };
+
+      /* =================================================================
+         3. THREE.JS GLOBALS & PROCEDURAL PBR TEXTURES
+      ================================================================= */
+      let scene, camera, renderer, controls, clock, raycaster;
+      const mouseNdc = new THREE.Vector2(-9, -9);
+      let camTargetPos = new THREE.Vector3(38, 34, 52);
+      let camTargetLook = new THREE.Vector3(0, 1.2, 4);
+      let camLerping = false;
+
+      const agents = {};       // 5 named featured agents
+      const allAgents = [];    // All 24 articulated humanoids
+      const pickMeshes = [];   // Hit meshes for Raycaster hover/click
+      const smartPills = {};   // Permanent pill DOM nodes for featured agents
+      const gateRings = [];    // 4 Concentric Decorator Shields integrated into Gate A
+      const paWaves = [];      // Expanding 3D acoustic waves from Courtyard PA speakers
+
+      let domeRing, domeShaderMat, robotBase, robotArm, cam01Cone, cam02Cone, rosterCrystal;
+      let activeBeacon = null, medicBeam = null;
+
+      // Architectural Floor & Procedural Material Textures
+      function makeTerrazzoTex() {
+        const c = document.createElement('canvas'); c.width = 512; c.height = 512;
+        const g = c.getContext('2d');
+        g.fillStyle = '#141e30'; g.fillRect(0, 0, 512, 512);
+        for (let i = 0; i < 650; i++) {
+          g.fillStyle = i % 3 === 0 ? 'rgba(148,163,184,0.16)' : i % 3 === 1 ? 'rgba(56,189,248,0.12)' : 'rgba(226,232,240,0.08)';
+          g.fillRect(Math.random() * 512, Math.random() * 512, 2 + Math.random() * 3, 2 + Math.random() * 3);
+        }
+        g.strokeStyle = 'rgba(56,189,248,0.18)'; g.lineWidth = 2;
+        for (let y = 0; y < 512; y += 128) { g.beginPath(); g.moveTo(0, y); g.lineTo(512, y); g.stroke(); }
+        const tex = new THREE.CanvasTexture(c); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(2, 10);
+        return tex;
+      }
+
+      function makeCarpetTex() {
+        const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+        const g = c.getContext('2d');
+        g.fillStyle = '#121d32'; g.fillRect(0, 0, 256, 256);
+        g.fillStyle = '#16233b'; g.fillRect(0, 0, 128, 128); g.fillRect(128, 128, 128, 128);
+        g.strokeStyle = 'rgba(56,189,248,0.14)'; g.lineWidth = 2;
+        g.strokeRect(1, 1, 126, 126); g.strokeRect(129, 129, 126, 126);
+        const tex = new THREE.CanvasTexture(c); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(5, 5);
+        return tex;
+      }
+
+      function makeLabGridTex() {
+        const c = document.createElement('canvas'); c.width = 512; c.height = 512;
+        const g = c.getContext('2d');
+        g.fillStyle = '#0e1726'; g.fillRect(0, 0, 512, 512);
+        g.strokeStyle = 'rgba(34,211,238,0.18)'; g.lineWidth = 1.5;
+        for (let i = 0; i <= 512; i += 32) {
+          g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 512); g.stroke();
+          g.beginPath(); g.moveTo(0, i); g.lineTo(512, i); g.stroke();
+        }
+        // Yellow Industrial Hazard Border Stripes
+        g.strokeStyle = '#eab308'; g.lineWidth = 14; g.strokeRect(7, 7, 498, 498);
+        g.strokeStyle = '#0f172a'; g.lineWidth = 14; g.setLineDash([20, 20]); g.strokeRect(7, 7, 498, 498);
+        return new THREE.CanvasTexture(c);
+      }
+
+      function makeTurfTex() {
+        const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+        const g = c.getContext('2d');
+        g.fillStyle = '#143326'; g.fillRect(0, 0, 256, 256);
+        for (let i = 0; i < 1200; i++) {
+          g.fillStyle = i % 2 === 0 ? 'rgba(16,185,129,0.22)' : 'rgba(6,78,59,0.3)';
+          g.fillRect(Math.random() * 256, Math.random() * 256, 2, 4);
+        }
+        const tex = new THREE.CanvasTexture(c); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(5, 5);
+        return tex;
+      }
+
+      function makeMedTileTex() {
+        const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+        const g = c.getContext('2d');
+        g.fillStyle = '#cbd5e1'; g.fillRect(0, 0, 256, 256);
+        g.fillStyle = '#dbeafe'; g.fillRect(0, 0, 128, 128); g.fillRect(128, 128, 128, 128);
+        g.strokeStyle = 'rgba(14,165,233,0.25)'; g.lineWidth = 2;
+        g.strokeRect(0, 0, 128, 128); g.strokeRect(128, 0, 128, 128); g.strokeRect(0, 128, 128, 128); g.strokeRect(128, 128, 128, 128);
+        const tex = new THREE.CanvasTexture(c); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(5, 5);
+        return tex;
+      }
+
+      // Razor-Sharp High-DPI (1024x256) Architectural Zone Floor Plates
+      function makeZonePlate(title, accentHex) {
+        const c = document.createElement('canvas'); c.width = 1024; c.height = 256;
+        const g = c.getContext('2d');
+        g.fillStyle = 'rgba(7, 13, 26, 0.90)';
+        g.beginPath(); g.roundRect(14, 24, 996, 208, 22); g.fill();
+        g.strokeStyle = accentHex; g.lineWidth = 6; g.stroke();
+        g.fillStyle = accentHex; g.fillRect(42, 64, 14, 128);
+        g.textAlign = 'left'; g.textBaseline = 'middle';
+        g.fillStyle = '#f8fafc'; g.font = '800 50px Inter, sans-serif';
+        g.fillText(title, 82, 128);
+        const tex = new THREE.CanvasTexture(c);
+        tex.anisotropy = renderer ? renderer.capabilities.getMaxAnisotropy() : 8;
+        return tex;
+      }
+
+      function addZonePlate(x, z, w, d, title, hex) {
+        const m = new THREE.Mesh(
+          new THREE.PlaneGeometry(w, d),
+          new THREE.MeshBasicMaterial({ map: makeZonePlate(title, hex), transparent: true, depthWrite: false })
+        );
+        m.rotation.x = -Math.PI / 2; m.position.set(x, 0.06, z); scene.add(m);
+      }
+
+      /* =================================================================
+         4. SCENE INITIALIZATION & REALISTIC PBR LIGHTING
+      ================================================================= */
+      function initThree() {
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x050912);
+        scene.fog = new THREE.FogExp2(0x050912, 0.0052);
+
+        camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.2, 420);
+        camera.position.copy(camTargetPos);
+
+        renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.15;
+        document.getElementById('webgl-root').appendChild(renderer.domElement);
+
+        if (typeof THREE.OrbitControls === 'function') {
+          controls = new THREE.OrbitControls(camera, renderer.domElement);
+          controls.enableDamping = true; controls.dampingFactor = 0.065;
+          controls.maxPolarAngle = Math.PI / 2 - 0.04;
+          controls.minDistance = 9; controls.maxDistance = 128;
+          controls.target.copy(camTargetLook);
+          controls.addEventListener('start', () => { camLerping = false; });
+        } else {
+          controls = { target: camTargetLook.clone(), update: () => camera.lookAt(camTargetLook) };
+        }
+        clock = new THREE.Clock();
+        raycaster = new THREE.Raycaster();
+
+        // Calibrated PBR Lighting Rig
+        scene.add(new THREE.HemisphereLight(0x93c5fd, 0x0b1220, 0.85));
+        const sun = new THREE.DirectionalLight(0xf0f9ff, 1.22);
+        sun.position.set(36, 58, 42); sun.castShadow = true;
+        sun.shadow.mapSize.width = 2048; sun.shadow.mapSize.height = 2048;
+        const d = 52;
+        sun.shadow.camera.left = -d; sun.shadow.camera.right = d; sun.shadow.camera.top = d; sun.shadow.camera.bottom = -d;
+        sun.shadow.bias = -0.0004;
+        scene.add(sun);
+
+        // Localized Zone Accent Lights
+        const addPt = (col, int, dist, x, y, z) => { const l = new THREE.PointLight(col, int, dist); l.position.set(x, y, z); scene.add(l); };
+        addPt(0xf59e0b, 1.0, 32, -14, 7.5, 10);  // Warm Engineering desk glow
+        addPt(0x22d3ee, 1.1, 34, -14, 8.0, -11); // Cool cyan Robotics Lab
+        addPt(0xfbbf24, 1.0, 34, 14, 8.0, -11);  // Warm amber Courtyard
+        addPt(0xe0f2fe, 1.05, 30, 14, 8.0, 10);  // Crisp white-teal Medical Bay
+        addPt(0x38bdf8, 1.2, 26, 0, 6.5, 28);    // Cool cyan Biometric Gate A
+
+        buildPlinthAndHorizon();
+        buildVirtualDomeAndGateA();
+        buildFourQuadrants();
+        buildAll24Agents();
+
+        // Pointer Move & Click for Raycaster Tooltips
+        renderer.domElement.addEventListener('pointermove', (e) => {
+          mouseNdc.x = (e.clientX / window.innerWidth) * 2 - 1;
+          mouseNdc.y = -(e.clientY / window.innerHeight) * 2 + 1;
+        });
+        renderer.domElement.addEventListener('click', () => {
+          raycaster.setFromCamera(mouseNdc, camera);
+          const hits = raycaster.intersectObjects(pickMeshes, false);
+          if (hits.length > 0 && hits[0].object.userData.agent) {
+            const ag = hits[0].object.userData.agent;
+            if (['alice', 'bob', 'rao'].includes(ag.key)) selectSubject(ag.key, true);
+            else { camLerping = true; camTargetPos.copy(ag.root.position).add(new THREE.Vector3(8, 7.5, 10)); camTargetLook.copy(ag.root.position).add(new THREE.Vector3(0, 1.5, 0)); }
+          }
+        });
+
+        window.addEventListener('resize', () => {
+          camera.aspect = window.innerWidth / window.innerHeight;
+          camera.updateProjectionMatrix();
+          renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+      }
+
+      /* =================================================================
+         5. GROUNDED ARCHITECTURAL PLINTH, GRID & DISTANT LIT SKYLINE
+      ================================================================= */
+      function buildPlinthAndHorizon() {
+        // Outer Dark Ground Plane + Subtle Architectural Grid
+        const outerGround = new THREE.Mesh(new THREE.CircleGeometry(185, 72), new THREE.MeshStandardMaterial({ color: 0x050912, roughness: 0.96 }));
+        outerGround.rotation.x = -Math.PI / 2; outerGround.position.y = -1.22; outerGround.receiveShadow = true; scene.add(outerGround);
+
+        const grid = new THREE.GridHelper(220, 88, 0x162b46, 0x0b1322);
+        grid.position.y = -1.18; grid.material.opacity = 0.32; grid.material.transparent = true; scene.add(grid);
+
+        // Beveled Dark-Stone Architectural Plinth (80 x 78 x 1.2, top cleanly at y = 0)
+        const plinthM = new THREE.MeshStandardMaterial({ color: 0x0c1424, roughness: 0.62, metalness: 0.25 });
+        const upperSlab = new THREE.Mesh(new THREE.BoxGeometry(80, 0.72, 78), plinthM);
+        upperSlab.position.set(0, -0.36, 3); upperSlab.receiveShadow = true; scene.add(upperSlab);
+
+        const bevelBase = new THREE.Mesh(new THREE.BoxGeometry(81.6, 0.48, 79.6), new THREE.MeshStandardMaterial({ color: 0x132036, roughness: 0.55, metalness: 0.35 }));
+        bevelBase.position.set(0, -0.96, 3); bevelBase.receiveShadow = true; scene.add(bevelBase);
+
+        const trimEdge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(80.1, 0.74, 78.1)), new THREE.LineBasicMaterial({ color: 0x1e3a5f }));
+        trimEdge.position.set(0, -0.36, 3); scene.add(trimEdge);
+
+        // Distant Low-Poly Skyline Silhouettes with Faint Lit Windows Around Horizon
+        const bldM = new THREE.MeshStandardMaterial({ color: 0x080f1d, roughness: 0.85, metalness: 0.2 });
+        const winM = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.28 });
+        const warmWinM = new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.22 });
+        for (let i = 0; i < 34; i++) {
+          const ang = (i / 34) * Math.PI * 2 + 0.08;
+          const dist = 92 + (i % 4) * 14;
+          const bw = 6 + (i % 5) * 2.8;
+          const bh = 12 + ((i * 7) % 24);
+          const bx = Math.cos(ang) * dist, bz = Math.sin(ang) * dist;
+          const bld = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bw * 0.85), bldM);
+          bld.position.set(bx, bh / 2 - 1.2, bz); bld.rotation.y = -ang; scene.add(bld);
+          // Faint Window Band
+          const strip = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.75, 0.45, bw * 0.87), i % 3 === 0 ? warmWinM : winM);
+          strip.position.set(bx, bh * 0.72 - 1.2, bz); strip.rotation.y = -ang; scene.add(strip);
+        }
+      }
+
+      /* =================================================================
+         6. VIRTUAL DOME (CENTER 0,0,-2, R=30) & UNIFIED BIOMETRIC GATE A (z=+28)
+      ================================================================= */
+      function buildVirtualDomeAndGateA() {
+        const domeCenter = new THREE.Vector3(0, 0, -2);
+        const R = 30;
+
+        // Custom Fading Geodesic Shader (Crisp near ground, fades softly toward crown)
+        domeShaderMat = new THREE.ShaderMaterial({
+          transparent: true, depthWrite: false, side: THREE.DoubleSide,
+          uniforms: { uTime: { value: 0 }, uColor: { value: new THREE.Color(0x38bdf8) } },
+          vertexShader: `
+            varying vec3 vLocal;
+            void main() { vLocal = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+          `,
+          fragmentShader: `
+            uniform float uTime; uniform vec3 uColor; varying vec3 vLocal;
+            void main() {
+              float h = clamp(vLocal.y / 30.0, 0.0, 1.0);
+              float fade = pow(1.0 - h, 1.65);
+              float lat = abs(sin(vLocal.y * 1.15));
+              float ang = atan(vLocal.z, vLocal.x);
+              float lon = abs(sin(ang * 18.0));
+              float grid = smoothstep(0.92, 0.99, max(lat, lon));
+              float scan = smoothstep(0.96, 1.0, sin(vLocal.y * 0.35 - uTime * 1.4));
+              float alpha = fade * (0.06 + grid * 0.24 + scan * 0.14);
+              gl_FragColor = vec4(uColor, alpha);
+            }
+          `
+        });
+        const domeMesh = new THREE.Mesh(new THREE.SphereGeometry(R, 64, 32, 0, Math.PI * 2, 0, Math.PI / 2), domeShaderMat);
+        domeMesh.position.copy(domeCenter); scene.add(domeMesh);
+
+        // Crisp Glowing Cyan Ground-Contact Perimeter Halo Ring at R = 30 around (0,0,-2)
+        domeRing = new THREE.Mesh(
+          new THREE.TorusGeometry(R, 0.22, 12, 120),
+          new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x06b6d4, emissiveIntensity: 1.5, roughness: 0.2 })
+        );
+        domeRing.rotation.x = Math.PI / 2; domeRing.position.set(0, 0.12, -2); scene.add(domeRing);
+
+        // Soft Additive Floor Halo under Dome Ring
+        const haloRing = new THREE.Mesh(
+          new THREE.RingGeometry(R - 0.7, R + 0.7, 96),
+          new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.24, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false })
+        );
+        haloRing.rotation.x = -Math.PI / 2; haloRing.position.set(0, 0.04, -2); scene.add(haloRing);
+
+        // === OUTSIDE GATE A DROP-OFF PLAZA (z = +30 to +40) ===
+        const plaza = new THREE.Mesh(new THREE.BoxGeometry(36, 0.06, 11.5), new THREE.MeshStandardMaterial({ color: 0x161f30, roughness: 0.75 }));
+        plaza.position.set(0, 0.03, 35.2); plaza.receiveShadow = true; scene.add(plaza);
+
+        // Crisp White Zebra Crosswalk Stripes
+        const stripeM = new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.85 });
+        for (let sx = -7.5; sx <= 7.5; sx += 2.5) {
+          const st = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 4.2), stripeM);
+          st.rotation.x = -Math.PI / 2; st.position.set(sx, 0.07, 35.6); scene.add(st);
+        }
+
+        // Glowing OutsideDome Personal-Time Threshold Strip (NO stray pink hoop!)
+        const threshStrip = new THREE.Mesh(
+          new THREE.PlaneGeometry(24, 0.34),
+          new THREE.MeshBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.85 })
+        );
+        threshStrip.rotation.x = -Math.PI / 2; threshStrip.position.set(0, 0.08, 30.8); scene.add(threshStrip);
+
+        // Planter Beds with Shrubs & Illuminated Perimeter Bollards Outside Gate A
+        const metalM = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.82, roughness: 0.26 });
+        const shrubM = new THREE.MeshStandardMaterial({ color: 0x059669, roughness: 0.8 });
+        [-13.5, 13.5].forEach((px) => {
+          const bed = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.55, 2.2), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.7 }));
+          bed.position.set(px, 0.28, 33.8); bed.castShadow = true; scene.add(bed);
+          [-2.0, 0, 2.0].forEach((ox) => {
+            const sh = new THREE.Mesh(new THREE.SphereGeometry(0.68, 10, 8), shrubM);
+            sh.scale.set(1.15, 0.75, 1.0); sh.position.set(px + ox, 0.75, 33.8); scene.add(sh);
+          });
+        });
+        [-10, -5.5, 5.5, 10].forEach((bx) => {
+          const bol = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 1.05, 10), metalM); bol.position.set(bx, 0.52, 31.6); scene.add(bol);
+          const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.14, 10), new THREE.MeshBasicMaterial({ color: 0x38bdf8 })); cap.position.set(bx, 1.02, 31.6); scene.add(cap);
+        });
+
+        addZonePlate(0, 39.2, 13.5, 2.5, 'OUTSIDEDOME PERIMETER', '#a855f7');
+
+        // === UNIFIED GROUNDED BIOMETRIC GATEHOUSE ("BIOMETRIC GATE A") AT z = +28 ===
+        const gateG = new THREE.Group(); gateG.position.set(0, 0, 28); scene.add(gateG);
+
+        // Brushed-Metal Columns & Tinted Glass Security Canopy (Height 3.2m)
+        const pillarPositions = [[-5.6, -1.6], [-5.6, 1.6], [5.6, -1.6], [5.6, 1.6]];
+        pillarPositions.forEach(([x, z]) => {
+          const p = new THREE.Mesh(new THREE.BoxGeometry(0.42, 3.2, 0.42), metalM); p.position.set(x, 1.6, z); p.castShadow = true; gateG.add(p);
+        });
+        const roofFrame = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.28, 4.2), metalM);
+        roofFrame.position.set(0, 3.25, 0); roofFrame.castShadow = true; gateG.add(roofFrame);
+        const glassCanopy = new THREE.Mesh(
+          new THREE.BoxGeometry(11.4, 0.08, 3.6),
+          new THREE.MeshPhysicalMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.28, roughness: 0.1, metalness: 0.1 })
+        );
+        glassCanopy.position.set(0, 3.4, 0); gateG.add(glassCanopy);
+
+        // 3 Turnstile Lanes, LED Floor Strips & RFID/BLE/Wearable Scanner Pedestals
+        const pedM = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.7, roughness: 0.3 });
+        [-4.2, -1.4, 1.4, 4.2].forEach((px) => {
+          const ped = new THREE.Mesh(new THREE.BoxGeometry(0.36, 1.12, 1.55), pedM); ped.position.set(px, 0.56, 0); ped.castShadow = true; gateG.add(ped);
+          const scanTop = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.08, 0.42), new THREE.MeshBasicMaterial({ color: 0x22d3ee }));
+          scanTop.position.set(px, 1.15, 0.45); gateG.add(scanTop);
+        });
+        [-2.8, 0, 2.8].forEach((lx) => {
+          const led = new THREE.Mesh(new THREE.PlaneGeometry(0.35, 3.6), new THREE.MeshBasicMaterial({ color: 0x06b6d4, transparent: true, opacity: 0.8 }));
+          led.rotation.x = -Math.PI / 2; led.position.set(lx, 0.05, 0); gateG.add(led);
+        });
+
+        // Overhead Entrance CCTV (CAM-ENTRY)
+        const camEntry = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 12), new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x22d3ee, emissiveIntensity: 0.9 }));
+        camEntry.position.set(0, 3.05, 1.85); gateG.add(camEntry);
+
+        // 4 Concentric Animated Glowing Decorator Shield Rings Neatly Integrated Into Gate A Arch
+        [0x22d3ee, 0x38bdf8, 0x10b981, 0xa855f7].forEach((col, i) => {
+          const mat = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 1.0, transparent: true, opacity: 0.56 });
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(1.45 + i * 0.34, 0.055, 10, 40, Math.PI), mat);
+          ring.position.set(0, 0.15, (i - 1.5) * 0.52);
+          gateG.add(ring);
+          gateRings.push({ mesh: ring, mat, baseColor: col, boost: 0 });
+        });
+
+        addZonePlate(0, 24.4, 10.6, 2.1, 'GATE A • VIRTUAL DOME THRESHOLD', '#22d3ee');
+      }
+
+      /* =================================================================
+         7. CENTRAL SPINE, CUTAWAY GLASS WALLS & ALL 4 INTERIOR QUADRANTS
+      ================================================================= */
+      function addCutawayWall(x, z, w, d, tint = 0x38bdf8, h = 1.45) {
+        const frameM = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.85, roughness: 0.25 });
+        const glassM = new THREE.MeshPhysicalMaterial({ color: tint, transparent: true, opacity: 0.20, roughness: 0.14, metalness: 0.08 });
+        const g = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), glassM); g.position.set(x, h / 2, z); scene.add(g);
+        const topBar = new THREE.Mesh(new THREE.BoxGeometry(w + 0.04, 0.08, d + 0.04), frameM); topBar.position.set(x, h + 0.02, z); scene.add(topBar);
+        const botBar = new THREE.Mesh(new THREE.BoxGeometry(w + 0.04, 0.1, d + 0.04), frameM); botBar.position.set(x, 0.05, z); scene.add(botBar);
+      }
+
+      function addRealisticTree(x, z, scale = 1.0) {
+        const g = new THREE.Group(); g.position.set(x, 0, z); g.scale.setScalar(scale);
+        // Tapering Brown Trunk + Subtle Branches
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.28, 2.4, 10), new THREE.MeshStandardMaterial({ color: 0x4b2e19, roughness: 0.9 }));
+        trunk.position.y = 1.2; trunk.castShadow = true; g.add(trunk);
+        // 6 Layered Varied-Green Foliage Clusters (NO bare icosahedron lollipop!)
+        const greens = [0x065f46, 0x047857, 0x059669, 0x10b981, 0x0f766e, 0x15803d];
+        const offsets = [
+          [0, 3.25, 0, 1.15], [-0.72, 2.65, 0.35, 0.88], [0.75, 2.75, -0.25, 0.92],
+          [0.15, 2.6, 0.78, 0.82], [-0.45, 2.7, -0.68, 0.85], [0.22, 3.85, -0.1, 0.75]
+        ];
+        offsets.forEach(([ox, oy, oz, r], idx) => {
+          const f = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 10), new THREE.MeshStandardMaterial({ color: greens[idx % greens.length], roughness: 0.78 }));
+          f.scale.set(1.12, 0.84, 1.08); f.position.set(ox, oy, oz); f.castShadow = true; g.add(f);
+        });
+        scene.add(g);
+      }
+
+      function buildFourQuadrants() {
+        const metalM = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.82, roughness: 0.25 });
+        const woodM = new THREE.MeshStandardMaterial({ color: 0x4a3425, roughness: 0.52 });
+
+        // === CENTRAL ARCHITECTURAL SPINE CORRIDOR (x = -4 to +4, z = +26 to -22) ===
+        const spine = new THREE.Mesh(
+          new THREE.PlaneGeometry(8, 48),
+          new THREE.MeshStandardMaterial({ map: makeTerrazzoTex(), roughness: 0.26, metalness: 0.32 })
+        );
+        spine.rotation.x = -Math.PI / 2; spine.position.set(0, 0.03, 2); spine.receiveShadow = true; scene.add(spine);
+        [-3.65, 3.65].forEach((sx) => {
+          const inlay = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 46), new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.55 }));
+          inlay.rotation.x = -Math.PI / 2; inlay.position.set(sx, 0.04, 2); scene.add(inlay);
+        });
+
+        // === QUADRANT 1: ENGINEERING FLOOR (ZONE-MAIN) x=-23..-5, z=+2..+19 ===
+        const engFloor = new THREE.Mesh(new THREE.PlaneGeometry(18, 17), new THREE.MeshStandardMaterial({ map: makeCarpetTex(), roughness: 0.86 }));
+        engFloor.rotation.x = -Math.PI / 2; engFloor.position.set(-14, 0.03, 10.5); engFloor.receiveShadow = true; scene.add(engFloor);
+        addZonePlate(-14, 18.0, 10.5, 2.0, 'ZONE-MAIN • ENGINEERING', '#38bdf8');
+        // Cutaway Glass Partitions (Open Doorway at z = 9..13 on x = -5)
+        addCutawayWall(-5, 5.2, 0.14, 6.4, 0x38bdf8);
+        addCutawayWall(-5, 16.0, 0.14, 6.0, 0x38bdf8);
+        addCutawayWall(-14, 2.0, 18, 0.14, 0x38bdf8);
+        addCutawayWall(-14, 19.0, 18, 0.14, 0x38bdf8);
+
+        // 10 Detailed Workstations (2 Rows x 5 Desks: Dual Curved Monitors, Keyboards, Chairs, Warm Lamp Glow)
+        const monM = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.9 });
+        const chairM = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65 });
+        const deskXs = [-20.8, -17.4, -14.0, -10.6, -7.2];
+        [6.2, 13.0].forEach((dz) => {
+          deskXs.forEach((dx) => {
+            const top = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.09, 1.15), woodM); top.position.set(dx, 0.76, dz); top.castShadow = true; scene.add(top);
+            [-1.1, 1.1].forEach((lx) => { const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.74, 0.95), metalM); leg.position.set(dx + lx, 0.37, dz); scene.add(leg); });
+            // Dual Angled Monitors
+            [-0.46, 0.46].forEach((mx, mi) => {
+              const scr = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.44, 0.05), monM);
+              scr.position.set(dx + mx, 1.08, dz - 0.28); scr.rotation.y = mi === 0 ? 0.18 : -0.18; scene.add(scr);
+            });
+            // Keyboard & Warm Task Light Dot
+            const kb = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.03, 0.2), metalM); kb.position.set(dx, 0.82, dz + 0.15); scene.add(kb);
+            const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), new THREE.MeshBasicMaterial({ color: 0xfbbf24 })); lamp.position.set(dx + 1.0, 0.92, dz - 0.35); scene.add(lamp);
+            // Ergonomic Chair
+            const seat = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.08, 0.56), chairM); seat.position.set(dx, 0.48, dz + 0.82); scene.add(seat);
+            const back = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.62, 0.09), chairM); back.position.set(dx, 0.82, dz + 1.08); scene.add(back);
+          });
+        });
+
+        // === QUADRANT 2: ROBOTICS & R&D LAB (ZONE-LAB-A) x=-23..-5, z=-20..-2 ===
+        const labFloor = new THREE.Mesh(new THREE.PlaneGeometry(18, 18), new THREE.MeshStandardMaterial({ map: makeLabGridTex(), roughness: 0.46, metalness: 0.35 }));
+        labFloor.rotation.x = -Math.PI / 2; labFloor.position.set(-14, 0.03, -11); labFloor.receiveShadow = true; scene.add(labFloor);
+        addZonePlate(-14, -3.2, 10.5, 2.0, 'ZONE-LAB-A • ROBOTICS LAB', '#06b6d4');
+        addCutawayWall(-5, -16.2, 0.14, 7.6, 0x06b6d4);
+        addCutawayWall(-5, -5.2, 0.14, 6.4, 0x06b6d4);
+        addCutawayWall(-14, -20.0, 18, 0.14, 0x06b6d4);
+
+        // Robotic Arm Test Table & Animated Multi-Joint Arm
+        const testTab = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.85, 3.0), new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.65, roughness: 0.35 }));
+        testTab.position.set(-14.5, 0.42, -12.0); testTab.castShadow = true; scene.add(testTab);
+        robotBase = new THREE.Group(); robotBase.position.set(-14.5, 0.86, -12.0); scene.add(robotBase);
+        robotBase.add(new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.82, 0.38, 16), metalM));
+        robotArm = new THREE.Group(); robotArm.position.y = 0.25; robotBase.add(robotArm);
+        const s1 = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.9, 0.3), new THREE.MeshStandardMaterial({ color: 0x0ea5e9, metalness: 0.72, roughness: 0.25 })); s1.position.y = 0.95; robotArm.add(s1);
+        const s2 = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.5, 0.24), new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.7, roughness: 0.25 })); s2.position.set(0.45, 2.1, 0); s2.rotation.z = -0.68; robotArm.add(s2);
+        const tip = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), new THREE.MeshBasicMaterial({ color: 0x22d3ee })); tip.position.set(0.95, 2.6, 0); robotArm.add(tip);
+
+        // Diagnostic Server Racks & Heavy Hardware Crates
+        [-21.2, -19.2].forEach((rx) => {
+          const rack = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.3, 1.2), new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.65, roughness: 0.3 }));
+          rack.position.set(rx, 1.15, -17.5); rack.castShadow = true; scene.add(rack);
+          const led = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.08, 1.24), new THREE.MeshBasicMaterial({ color: 0x22d3ee })); led.position.set(rx, 1.85, -17.5); scene.add(led);
+        });
+        [[-8.5, -15.5], [-7.2, -15.5], [-7.8, -14.1]].forEach(([cx, cz]) => {
+          const cr = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.78, 0.95), new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.5, roughness: 0.45 }));
+          cr.position.set(cx, 0.39, cz); cr.castShadow = true; scene.add(cr);
+          const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.97, 0.08, 0.97), new THREE.MeshBasicMaterial({ color: 0xf59e0b })); stripe.position.set(cx, 0.65, cz); scene.add(stripe);
+        });
+
+        // Mounted CAM-01 (Cyan) & CAM-02 (Violet) Pan-Tilt CCTV Domes + Subtle Volumetric Frustums
+        const addCctv = (px, pz, tx, tz, col) => {
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 4.4, 10), metalM); pole.position.set(px, 2.2, pz); scene.add(pole);
+          const dome = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 12), new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: col, emissiveIntensity: 0.8 })); dome.position.set(px, 4.4, pz); scene.add(dome);
+          const cone = new THREE.Mesh(
+            new THREE.ConeGeometry(3.6, 7.8, 4, 1, true),
+            new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.13, side: THREE.DoubleSide, depthWrite: false })
+          );
+          cone.position.set((px + tx) / 2, 2.3, (pz + tz) / 2);
+          cone.rotation.set(Math.PI + 0.32, Math.PI / 4, tx > px ? -0.32 : 0.32);
+          scene.add(cone);
+          return cone;
+        };
+        cam01Cone = addCctv(-6.2, -5.8, -13.2, -12.0, 0x22d3ee);
+        cam02Cone = addCctv(-21.8, -5.8, -15.2, -12.0, 0x8b5cf6);
+
+        // === QUADRANT 3: COURTYARD BREAK GARDEN & MANAGEMENT HUB x=+5..+23, z=-20..-2 ===
+        const turf = new THREE.Mesh(new THREE.PlaneGeometry(18, 18), new THREE.MeshStandardMaterial({ map: makeTurfTex(), roughness: 0.92 }));
+        turf.rotation.x = -Math.PI / 2; turf.position.set(14, 0.03, -11); turf.receiveShadow = true; scene.add(turf);
+        addZonePlate(14, -3.2, 11.4, 2.0, 'COURTYARD & MANAGEMENT HUB', '#f59e0b');
+        addCutawayWall(5, -16.2, 0.14, 7.6, 0xf59e0b);
+        addCutawayWall(5, -5.2, 0.14, 6.4, 0xf59e0b);
+
+        // Stone Paver Walkway & Slatted Timber Benches
+        const paverM = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.75 });
+        for (let px = 7; px <= 19; px += 2.4) {
+          const pv = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.06, 1.7), paverM); pv.position.set(px, 0.04, -10.8); pv.receiveShadow = true; scene.add(pv);
+        }
+        [[11.5, -7.2], [17.5, -7.2]].forEach(([bx, bz]) => {
+          const seat = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.1, 0.72), woodM); seat.position.set(bx, 0.48, bz); seat.castShadow = true; scene.add(seat);
+          const legL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.46, 0.6), metalM); legL.position.set(bx - 1.0, 0.23, bz); scene.add(legL);
+          const legR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.46, 0.6), metalM); legR.position.set(bx + 1.0, 0.23, bz); scene.add(legR);
+        });
+
+        // 4 Realistic Multi-Cluster Stylized Trees + Warm Garden Bollard Lights
+        addRealisticTree(8.5, -17.0, 1.05);
+        addRealisticTree(20.5, -17.2, 1.15);
+        addRealisticTree(20.8, -6.4, 0.95);
+        addRealisticTree(8.2, -5.8, 0.85);
+        [[9.5, -9.2], [18.5, -9.2], [14, -13.2]].forEach(([gx, gz]) => {
+          const b = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.75, 8), metalM); b.position.set(gx, 0.38, gz); scene.add(b);
+          const gl = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 8), new THREE.MeshBasicMaterial({ color: 0xfbbf24 })); gl.position.set(gx, 0.78, gz); scene.add(gl);
+        });
+
+        // 2 Overhead PA Speaker Nodes (Emit 3D Acoustic Rings on Announcement)
+        [[10.5, -10.5], [18.5, -10.5]].forEach(([sx, sz]) => {
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 4.6, 8), metalM); pole.position.set(sx, 2.3, sz); scene.add(pole);
+          const spk = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.56, 0.4, 14), new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x0284c7, emissiveIntensity: 1.0 }));
+          spk.position.set(sx, 4.65, sz); scene.add(spk);
+        });
+
+        // Management Command Console + Rotating DepartmentShiftRoster CAS Crystal
+        const cmdPad = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.1, 4.4), new THREE.MeshStandardMaterial({ color: 0x162238, roughness: 0.4 }));
+        cmdPad.position.set(14.5, 0.07, -16.4); scene.add(cmdPad);
+        const cmdDesk = new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.8, 0.88, 20), new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.55, roughness: 0.35 }));
+        cmdDesk.position.set(14.5, 0.48, -16.4); cmdDesk.castShadow = true; scene.add(cmdDesk);
+        rosterCrystal = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.88, 0),
+          new THREE.MeshPhysicalMaterial({ color: 0x10b981, emissive: 0x059669, emissiveIntensity: 1.1, transparent: true, opacity: 0.88, roughness: 0.1 })
+        );
+        rosterCrystal.position.set(14.5, 2.25, -16.4); scene.add(rosterCrystal);
+
+        // === QUADRANT 4: MEDICAL / FIRST-AID STATION x=+5..+23, z=+2..+19 ===
+        const medFloor = new THREE.Mesh(new THREE.PlaneGeometry(18, 17), new THREE.MeshStandardMaterial({ map: makeMedTileTex(), roughness: 0.36, metalness: 0.12 }));
+        medFloor.rotation.x = -Math.PI / 2; medFloor.position.set(14, 0.03, 10.5); medFloor.receiveShadow = true; scene.add(medFloor);
+        addZonePlate(14, 18.0, 10.5, 2.0, 'MEDICAL & FIRST-AID BAY', '#f43f5e');
+        addCutawayWall(5, 5.2, 0.14, 6.4, 0xf43f5e);
+        addCutawayWall(5, 16.0, 0.14, 6.0, 0xf43f5e);
+        addCutawayWall(14, 2.0, 18, 0.14, 0xf43f5e);
+        addCutawayWall(14, 19.0, 18, 0.14, 0xf43f5e);
+
+        // Glowing 3D Illuminated Red Cross Emblem on Medical Bay Header
+        const crossM = new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0xe11d48, emissiveIntensity: 1.6 });
+        const crossG = new THREE.Group(); crossG.position.set(5.15, 2.55, 10.5); crossG.rotation.y = -Math.PI / 2;
+        crossG.add(new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.38, 0.18), crossM));
+        crossG.add(new THREE.Mesh(new THREE.BoxGeometry(0.38, 1.45, 0.18), crossM));
+        scene.add(crossG);
+
+        // 2 Medical Triage Beds & Supply Console
+        [10.2, 16.5].forEach((bx) => {
+          const frame = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.42, 1.1), metalM); frame.position.set(bx, 0.32, 5.2); scene.add(frame);
+          const matt = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.22, 1.02), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 })); matt.position.set(bx, 0.62, 5.2); matt.castShadow = true; scene.add(matt);
+          const pil = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.15, 0.72), new THREE.MeshStandardMaterial({ color: 0xbae6fd, roughness: 0.6 })); pil.position.set(bx - 0.75, 0.76, 5.2); scene.add(pil);
+        });
+        const medCons = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.05, 0.9), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35 }));
+        medCons.position.set(19.8, 0.52, 10.5); medCons.castShadow = true; scene.add(medCons);
+      }
+
+      /* =================================================================
+         8. 24 ARTICULATED HUMANOIDS (~1.8m SCALE) & ZERO-OVERLAP LABELS
+      ================================================================= */
+      function createHumanoid({ key, id, name, role, shirt, hair, pos, featured = false, pose = 'walk', speed = 6.2 }) {
+        const root = new THREE.Group(); root.position.copy(pos);
+        const rig = new THREE.Group(); rig.position.y = 0.04; root.add(rig);
+
+        const sM = new THREE.MeshStandardMaterial({ color: shirt, roughness: 0.48 });
+        const pM = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.72 });
+        const sk = new THREE.MeshStandardMaterial({ color: 0xedc098, roughness: 0.55 });
+        const hr = new THREE.MeshStandardMaterial({ color: hair, roughness: 0.8 });
+
+        // Proportionate ~1.8m Humanoid Geometry
+        const lLeg = new THREE.Group(); lLeg.position.set(-0.14, 0.82, 0);
+        const lLM = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.80, 0.20), pM); lLM.position.y = -0.40; lLM.castShadow = true; lLeg.add(lLM); rig.add(lLeg);
+        const rLeg = new THREE.Group(); rLeg.position.set(0.14, 0.82, 0);
+        const rLM = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.80, 0.20), pM); rLM.position.y = -0.40; rLM.castShadow = true; rLeg.add(rLM); rig.add(rLeg);
+
+        const upper = new THREE.Group(); upper.position.y = 0.84; rig.add(upper);
+        const torso = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.64, 0.28), sM); torso.position.y = 0.32; torso.castShadow = true; upper.add(torso);
+
+        // Head + Sculpted Hair Cap
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 14), sk); head.position.y = 0.82; head.castShadow = true; upper.add(head);
+        const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.20, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), hr); hairCap.position.set(0, 0.85, -0.02); upper.add(hairCap);
+
+        // Left Arm
+        const lArm = new THREE.Group(); lArm.position.set(-0.35, 0.58, 0);
+        const lAM = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.60, 0.16), sM); lAM.position.y = -0.28; lArm.add(lAM); upper.add(lArm);
+
+        // Right Arm + Glowing Forearm Wristband Wearable LED + Expandable Watch Pulse Ring
+        const rArm = new THREE.Group(); rArm.position.set(0.35, 0.58, 0);
+        const rAM = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.60, 0.16), sM); rAM.position.y = -0.28; rArm.add(rAM);
+        const ledMat = new THREE.MeshBasicMaterial({ color: 0x10b981 });
+        const wristLed = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.12, 12), ledMat);
+        wristLed.position.y = -0.47; rArm.add(wristLed);
+        const wristRingMat = new THREE.MeshBasicMaterial({ color: 0x06b6d4, side: THREE.DoubleSide, transparent: true, opacity: 0 });
+        const wristRing = new THREE.Mesh(new THREE.RingGeometry(0.24, 0.44, 22), wristRingMat);
+        wristRing.rotation.x = Math.PI / 2; wristRing.position.y = -0.47; rArm.add(wristRing);
+        upper.add(rArm);
+
+        // Optional Carried Crate (Lab Lifting) & Violet Privacy Aura
+        const crate = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.48, 0.55), new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.55 }));
+        crate.position.set(0, 0.34, 0.46); crate.visible = false; upper.add(crate);
+
+        const aura = new THREE.Mesh(new THREE.SphereGeometry(1.18, 18, 18), new THREE.MeshBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0, depthWrite: false }));
+        aura.position.y = 1.05; root.add(aura);
+
+        // Invisible Raycaster Hit Cylinder (Hover/Click Detection for All 24 Agents)
+        const hitMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.9, 8), new THREE.MeshBasicMaterial({ visible: false }));
+        hitMesh.position.y = 0.95; root.add(hitMesh);
+
+        scene.add(root);
+
+        const obj = { key, id, name, role, root, rig, upper, lArm, rArm, lLeg, rLeg, ledMat, wristRing, wristRingMat, wristPulse: 0, aura, crate, waypoints: [], loop: null, speed, pose, phase: Math.random() * 6.28, onArrive: null, ledHex: 0x10b981, featured };
+        hitMesh.userData.agent = obj;
+        pickMeshes.push(hitMesh);
+        allAgents.push(obj);
+
+        if (featured) {
+          const pill = document.createElement('div');
+          pill.className = 'smart-pill glass-hud rounded-xl px-2 py-1 border border-cyan-400/50 shadow-xl opacity-0';
+          pill.innerHTML = `<div class="flex items-center gap-1.5"><span class="pdot w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span><span class="font-mono text-[9.5px] font-extrabold text-white truncate">${id} ${name}</span></div><div class="prole font-mono text-[8.5px] text-emerald-300 truncate">${role}</div>`;
+          pill.onclick = () => {
+            if (['alice', 'bob', 'rao'].includes(key)) selectSubject(key, true);
+            else { camLerping = true; camTargetPos.copy(root.position).add(new THREE.Vector3(8, 7.5, 10)); camTargetLook.copy(root.position).add(new THREE.Vector3(0, 1.4, 0)); }
+          };
+          document.getElementById('labels-layer').appendChild(pill);
+          smartPills[key] = { el: pill, agent: obj };
+        }
+        return obj;
+      }
+
+      function buildAll24Agents() {
+        // 5 Named Featured Agents (Positioned Well-Separated Across Zones)
+        agents.alice = createHumanoid({ key: 'alice', id: 'EMP-101', name: 'Alice', role: 'CheckedIn · ZONE-MAIN', shirt: 0x06b6d4, hair: 0x1e1b4b, pos: new THREE.Vector3(-10.6, 0, 7.0), featured: true, pose: 'sit' });
+        agents.alice.root.rotation.y = Math.PI;
+
+        agents.bob = createHumanoid({ key: 'bob', id: 'EMP-102', name: 'Bob', role: 'Healthy · ZONE-MAIN', shirt: 0x3b82f6, hair: 0x292524, pos: new THREE.Vector3(-7.2, 0, 13.8), featured: true, pose: 'sit' });
+        agents.bob.root.rotation.y = Math.PI;
+
+        agents.rao = createHumanoid({ key: 'rao', id: 'EMP-103', name: 'Rao [HEALTH]', role: 'Monitored · ZONE-MAIN', shirt: 0xf59e0b, hair: 0x94a3b8, pos: new THREE.Vector3(-20.8, 0, 7.0), featured: true, pose: 'sit' });
+        agents.rao.root.rotation.y = Math.PI;
+
+        agents.kavya = createHumanoid({ key: 'kavya', id: 'MED-01', name: 'Dr. Kavya', role: 'Medical Standby', shirt: 0xf8fafc, hair: 0x0f172a, pos: new THREE.Vector3(12.2, 0, 11.2), featured: true, pose: 'idle', speed: 11.0 });
+        agents.priya = createHumanoid({ key: 'priya', id: 'SUP-01', name: 'Priya', role: 'Floor Supervisor', shirt: 0x6366f1, hair: 0x1e293b, pos: new THREE.Vector3(16.8, 0, 12.6), featured: true, pose: 'idle', speed: 9.8 });
+
+        // 19 Background Staff (Zero Permanent Text Boxes — Hover Tooltip + Wristband LED Only!)
+        const shirts = [0x0ea5e9, 0x14b8a6, 0x64748b, 0x6366f1, 0x10b981, 0x38bdf8, 0x475569];
+        const hairs = [0x1c1917, 0x27272a, 0x451a03, 0x3f3f46];
+
+        // 7 Seated at Remaining Engineering Desks
+        [[-17.4, 7.0], [-14.0, 7.0], [-7.2, 7.0], [-20.8, 13.8], [-17.4, 13.8], [-14.0, 13.8], [-10.6, 13.8]].forEach(([x, z], i) => {
+          const s = createHumanoid({ key: `bg-d-${i}`, id: `EMP-${201 + i}`, name: 'Engineer', role: 'Typing · ZONE-MAIN', shirt: shirts[i % shirts.length], hair: hairs[i % hairs.length], pos: new THREE.Vector3(x, 0, z), pose: 'sit' });
+          s.root.rotation.y = Math.PI;
+        });
+
+        // 2 Robotics Lab Engineers
+        [[-11.2, -11.5], [-17.6, -13.5]].forEach(([x, z], i) => {
+          createHumanoid({ key: `bg-l-${i}`, id: `LAB-${301 + i}`, name: 'R&D Tech', role: 'Testing · ZONE-LAB-A', shirt: 0x06b6d4, hair: hairs[i % hairs.length], pos: new THREE.Vector3(x, 0, z), pose: 'idle' });
+        });
+
+        // 3 Queuing at Biometric Gate A (z = +29.8..32.8)
+        [[-2.8, 30.2], [0, 31.6], [2.8, 32.8]].forEach(([x, z], i) => {
+          const q = createHumanoid({ key: `bg-q-${i}`, id: `VIS-${401 + i}`, name: 'Arriving Staff', role: 'Gate A Queue', shirt: shirts[(i + 2) % shirts.length], hair: hairs[i % hairs.length], pos: new THREE.Vector3(x, 0, z), pose: 'idle' });
+          q.root.rotation.y = Math.PI;
+        });
+
+        // 7 Smooth Collision-Free Corridor & Courtyard Walkers
+        [
+          [[-1.8, 22], [-1.8, -14], [1.8, -14], [1.8, 22]],
+          [[1.6, 18], [1.6, -10], [8.5, -10], [1.6, -10]],
+          [[-1.5, -16], [-1.5, 16], [1.5, 16], [1.5, -16]],
+          [[7.5, -10.8], [18.5, -10.8], [18.5, -12.6], [7.5, -12.6]],
+          [[10.5, -9.0], [16.5, -9.0], [16.5, -11.8], [10.5, -11.8]],
+          [[-18, -7.2], [-9, -7.2], [-9, -8.8], [-18, -8.8]],
+          [[-8.5, 34.5], [8.5, 34.5], [8.5, 36.8], [-8.5, 36.8]],
+        ].forEach((pts, i) => {
+          const vecs = pts.map(([x, z]) => new THREE.Vector3(x, 0, z));
+          const w = createHumanoid({ key: `bg-w-${i}`, id: `EMP-${501 + i}`, name: 'Campus Staff', role: 'Walking · Verified', shirt: shirts[(i + 3) % shirts.length], hair: hairs[i % hairs.length], pos: vecs[0].clone(), pose: 'walk', speed: 2.8 + (i % 3) * 0.65 });
+          w.loop = vecs; w.waypoints = vecs.slice(1).concat([vecs[0].clone()]);
+        });
+      }
+
+      /* =================================================================
+         9. VISUAL EFFECTS: LEDS, BEACONS, GATE RINGS, ROSTER & SMART LABELS
+      ================================================================= */
+      function setLed(key, hex, txtCls, roleTxt) {
+        const ag = agents[key]; if (!ag) return;
+        ag.ledHex = hex; ag.role = roleTxt;
+        ag.ledMat.color.setHex(hex);
+        const sp = smartPills[key];
+        if (sp) {
+          const dot = sp.el.querySelector('.pdot');
+          if (dot) dot.style.backgroundColor = '#' + hex.toString(16).padStart(6, '0');
+          const rl = sp.el.querySelector('.prole');
+          if (rl) { rl.textContent = roleTxt; rl.className = 'prole font-mono text-[8.5px] truncate ' + txtCls; }
+          sp.el.style.borderColor = '#' + hex.toString(16).padStart(6, '0') + 'aa';
+        }
+        if (STATE.selectedSubject === key) updateSubjectBadge(hex);
+      }
+
+      function updateSubjectBadge(hex) {
+        const map = { 0x10b981: ['GREEN', 'bg-emerald-500/20 text-emerald-300 border-emerald-400/45'], 0xeab308: ['YELLOW', 'bg-yellow-500/20 text-yellow-200 border-yellow-400/50'], 0x06b6d4: ['CYAN', 'bg-cyan-500/20 text-cyan-200 border-cyan-400/55'], 0xf97316: ['ORANGE', 'bg-orange-500/20 text-orange-200 border-orange-400/55'], 0xef4444: ['RED', 'bg-rose-600/30 text-rose-200 border-rose-400/70'], 0xa855f7: ['VIOLET', 'bg-violet-500/25 text-violet-200 border-violet-400/60'] };
+        const [n, c] = map[hex] || map[0x10b981];
+        const el = document.getElementById('subj-led');
+        el.textContent = 'LED: ' + n;
+        el.className = 'font-mono text-[8.5px] px-2 py-0.5 rounded-full border font-bold ' + c;
+      }
+
+      function moveAgent(key, pts, arrivePose = 'idle', onDone = null, spd = null, sprint = false) {
+        const ag = agents[key]; if (!ag) return;
+        ag.speed = spd || (key === 'kavya' ? 11.2 : 7.6);
+        ag.pose = sprint ? 'sprint' : 'walk';
+        ag.waypoints = pts.map((p) => p.clone());
+        ag.onArrive = () => { ag.pose = arrivePose; if (onDone) onDone(); };
+      }
+
+      function clearBeacon() {
+        if (activeBeacon) { scene.remove(activeBeacon.g); activeBeacon = null; }
+        if (medicBeam) { scene.remove(medicBeam); medicBeam = null; }
+      }
+
+      function spawnBeacon(key, hex) {
+        clearBeacon();
+        const ag = agents[key]; if (!ag) return;
+        const g = new THREE.Group(); g.position.copy(ag.root.position);
+        const col = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.38, 1.95, 16, 22, 1, true),
+          new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.30, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false })
+        );
+        col.position.y = 8; g.add(col);
+        const rings = [];
+        for (let i = 0; i < 3; i++) {
+          const r = new THREE.Mesh(new THREE.TorusGeometry(1.4 + i * 0.75, 0.11, 10, 36), new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.92 }));
+          r.rotation.x = Math.PI / 2; r.position.y = 0.25 + i * 0.1; g.add(r); rings.push(r);
+        }
+        scene.add(g);
+        activeBeacon = { g, rings, key };
+      }
+
+      function pulseGateRings(overrideHex = null) {
+        gateRings.forEach((r, idx) => {
+          setTimeout(() => {
+            r.boost = 1.65;
+            r.mat.emissive.setHex(overrideHex || r.baseColor);
+            const p = document.getElementById('sh-' + idx);
+            if (p) {
+              p.className = 'py-1 rounded font-bold border ' + (overrideHex === 0xef4444 ? 'bg-rose-500/30 border-rose-400 text-rose-100' : overrideHex === 0xf59e0b ? 'bg-amber-500/30 border-amber-400 text-amber-100' : 'bg-cyan-500/30 border-cyan-400 text-cyan-100');
+              setTimeout(() => { p.className = 'py-1 rounded bg-slate-900 border border-slate-700 text-slate-300'; }, 850);
+            }
+          }, idx * 120);
+        });
+      }
+
+      function flashRoster(hex) {
+        if (!rosterCrystal) return;
+        rosterCrystal.material.color.setHex(hex);
+        rosterCrystal.material.emissive.setHex(hex);
+        rosterCrystal.material.emissiveIntensity = 2.4;
+        setTimeout(() => { rosterCrystal.material.emissiveIntensity = 1.1; }, 1500);
+      }
+
+      // Zero-Overlap Screen-Space Repulsion Solver (Max 4 Pills Visible + Vertical Tether Stems)
+      function updateZeroOverlapLabels() {
+        const svg = document.getElementById('tether-svg');
+        const activeKeys = ['alice', 'bob', 'rao', STATE.alertAgentKey === 'priya' ? 'priya' : 'kavya'];
+        const items = [];
+
+        Object.entries(smartPills).forEach(([key, sp]) => {
+          if (!activeKeys.includes(key)) { sp.el.style.opacity = '0'; return; }
+          const headPos = sp.agent.root.position.clone().add(new THREE.Vector3(0, 1.98, 0));
+          const p = headPos.project(camera);
+          if (p.z <= -1 || p.z >= 1) { sp.el.style.opacity = '0'; return; }
+          const sx = (p.x * 0.5 + 0.5) * window.innerWidth;
+          const sy = (-p.y * 0.5 + 0.5) * window.innerHeight;
+          const w = sp.el.offsetWidth || 155;
+          const h = sp.el.offsetHeight || 36;
+          items.push({ key, sp, ax: sx, ay: sy, x: sx, y: sy - 28, w, h, color: '#' + sp.agent.ledHex.toString(16).padStart(6, '0') });
+        });
+
+        // Sort top-to-bottom and resolve any bounding-box collision by lifting upper pills cleanly
+        items.sort((a, b) => a.y - b.y);
+        for (let pass = 0; pass < 4; pass++) {
+          for (let i = 0; i < items.length; i++) {
+            for (let j = i + 1; j < items.length; j++) {
+              const a = items[i], b = items[j];
+              const dx = Math.abs(a.x - b.x);
+              const minDx = (a.w + b.w) * 0.5 + 12;
+              if (dx < minDx) {
+                const dy = b.y - a.y;
+                const minDy = Math.max(a.h, b.h) + 12;
+                if (dy < minDy) {
+                  a.y -= (minDy - dy) + 2;
+                }
+              }
+            }
+          }
+        }
+
+        // Render Pills & Crisp SVG Tether Stems
+        let lines = '';
+        items.forEach((it) => {
+          it.y = Math.max(78, it.y); // Never collide with top nav bar
+          it.sp.el.style.opacity = '1';
+          it.sp.el.style.left = it.x.toFixed(1) + 'px';
+          it.sp.el.style.top = it.y.toFixed(1) + 'px';
+          lines += `<line x1="${it.ax.toFixed(1)}" y1="${it.ay.toFixed(1)}" x2="${it.x.toFixed(1)}" y2="${it.y.toFixed(1)}" stroke="${it.color}" stroke-width="1.4" stroke-opacity="0.72" />`;
+          lines += `<circle cx="${it.ax.toFixed(1)}" cy="${it.ay.toFixed(1)}" r="3" fill="${it.color}" />`;
+        });
+        svg.innerHTML = lines;
+      }
+
+      /* =================================================================
+         10. CAMERA PRESETS, PANELS & TABS
+      ================================================================= */
+      window.setCam = (p) => {
+        document.querySelectorAll('.cam-btn').forEach((b) => b.classList.remove('active'));
+        const btn = document.getElementById('cam-' + p); if (btn) btn.classList.add('active');
+        camLerping = true;
+        if (p === 'overview')     { camTargetPos.set(38, 34, 52); camTargetLook.set(0, 1.2, 4); }
+        else if (p === 'gate')    { camTargetPos.set(9.5, 9.5, 43.5); camTargetLook.set(0, 1.8, 28); }
+        else if (p === 'cam01')   { camTargetPos.set(-2.5, 11.5, -1.5); camTargetLook.set(-14.5, 1.4, -12.0); }
+        else if (p === 'medical') { camTargetPos.set(27, 13, 24); camTargetLook.set(14, 1.4, 10.5); }
+        else if (p === 'follow') {
+          const ag = agents[STATE.selectedSubject] || agents.alice;
+          camTargetPos.copy(ag.root.position).add(new THREE.Vector3(8.5, 7.8, 10.5));
+          camTargetLook.copy(ag.root.position).add(new THREE.Vector3(0, 1.4, 0));
+        }
+      };
+
+      window.togglePanel = (side) => {
+        if (side === 'left') { STATE.leftOpen = !STATE.leftOpen; document.getElementById('left-hud').classList.toggle('panel-collapsed-l', !STATE.leftOpen); }
+        else { STATE.rightOpen = !STATE.rightOpen; document.getElementById('right-hud').classList.toggle('panel-collapsed-r', !STATE.rightOpen); }
+      };
+
+      window.switchTab = (t) => {
+        document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+        document.getElementById('tbtn-' + t).classList.add('active');
+        document.querySelectorAll('.lpane').forEach((p) => p.classList.add('hidden'));
+        document.getElementById('lpane-' + t).classList.remove('hidden');
+      };
+
+      window.selectSubject = (key, fly = false) => {
+        STATE.selectedSubject = key;
+        document.querySelectorAll('.sbtn').forEach((b) => {
+          const act = b.id === 'sbtn-' + key;
+          b.className = 'sbtn py-1 rounded-lg font-mono text-[9.5px] font-bold ' + (act ? 'bg-cyan-500/25 border border-cyan-400/75 text-white' : 'bg-slate-900 border border-slate-700 text-slate-300');
+        });
+        updateSubjectBadge(agents[key]?.ledHex || 0x10b981);
+        if (fly) setCam('follow');
+      };
+
+      /* =================================================================
+         11. TAB 1 ATTENDANCE ACTIONS (CO1-CO6)
+      ================================================================= */
+      function renderChapter(autoRun = false) {
+        const ch = CHAPTERS[STATE.chapterIdx];
+        document.getElementById('ch-badge').textContent = `Ch ${STATE.chapterIdx + 1} / 6 (${ch.co})`;
+        document.getElementById('ch-title').textContent = ch.title;
+        document.getElementById('ch-cue').textContent = ch.cue;
+        if (autoRun) { setCam(ch.cam); ch.run(); }
+      }
+      window.stepChapter = (d) => { STATE.chapterIdx = (STATE.chapterIdx + d + CHAPTERS.length) % CHAPTERS.length; renderChapter(true); };
+      window.toggleChapterPlay = () => {
+        STATE.chPlaying = !STATE.chPlaying;
+        document.getElementById('ch-play-btn').textContent = STATE.chPlaying ? 'Pause Auto-Play' : 'Auto-Play CO1–CO6';
+        if (STATE.chPlaying) { renderChapter(true); STATE.chTimer = setInterval(() => stepChapter(1), 5000); }
+        else clearInterval(STATE.chTimer);
+      };
+
+      window.changePolicy = (v) => {
+        const t = { standard: '15m Grace', flexible: 'Core 08–11', strict: '0m Hard Gate' };
+        document.getElementById('pol-tag').textContent = t[v] || '15m Grace';
+        logEvent('attendance', `Active ShiftEligibilityPolicy -> ${v.toUpperCase()} (CO2 DbC Strategy).`, 'cyan');
+      };
+
+      window.triggerGateCheckIn = (sig) => {
+        if (STATE.circuitOpen) {
+          setCam('gate'); pulseGateRings(0xef4444);
+          logEvent('attendance', `CircuitBreaker OPEN: ${sig} punch fast-failed cleanly; buffered for replay.`, 'rose');
+          showToast('CIRCUIT BREAKER OPEN', 'Downstream protected while HealthRegistry=DEGRADED. Close CircuitBreaker to resume.', 'CO4 CB', 'rose');
+          return;
+        }
+        setCam('gate'); pulseGateRings();
+        const ts = new Date().toISOString().slice(0, 19) + 'Z';
+        const frame = `GATE-A|EMP-101|${ts}|CLK_IN|EVT-${STATE.attVer}`;
+        document.getElementById('acl-frame').textContent = frame;
+        logEvent('attendance', `[${sig}] ${frame} -> Metrics -> Retry -> CB -> Idempotent -> CheckedIn.`, 'emerald');
+        // Animate Alice walking through Gate A threshold into Engineering
+        agents.alice.root.position.set(0, 0, 32.5);
+        moveAgent('alice', [new THREE.Vector3(0, 0, 28), new THREE.Vector3(0, 0, 11), new THREE.Vector3(-10.6, 0, 11), new THREE.Vector3(-10.6, 0, 7.0)], 'sit', () => {
+          agents.alice.root.rotation.y = Math.PI;
+          setAttState('CheckedIn');
+        }, 9.5);
+        showToast(`GATE A CHECK-IN (${sig})`, 'Decoded via LegacyBiometricCsvAdapter through 4 concentric Gate A shields.', 'CO3 ACL', 'emerald');
+      };
+
+      window.setAttState = (st) => {
+        STATE.attState = st;
+        document.querySelectorAll('.state-pill').forEach((p) => p.classList.toggle('active', p.id === 'st-' + st));
+        document.getElementById('att-ver').textContent = 'v' + STATE.attVer;
+        setLed('alice', st === 'OnBreak' ? 0xf59e0b : 0x10b981, 'text-emerald-300', `${st} · ZONE-MAIN`);
+        logEvent('attendance', `Sealed AttendanceState -> ${st} (EMP-101 Alice, v${STATE.attVer}).`, 'cyan');
+      };
+
+      window.simTimeoutChaos = () => {
+        setCam('gate'); pulseGateRings(0xf59e0b);
+        logEvent('attendance', '30% CHAOS: UnknownTimeoutOutcome dropped ACK! Retry replaying EVT-1...', 'amber');
+        setTimeout(() => {
+          pulseGateRings(0x10b981);
+          logEvent('attendance', 'IdempotencyStore hit: idempotentReplay=true at version=1 (ZERO duplicate punches!).', 'emerald');
+          showToast('30% TIMEOUT CHAOS SURVIVED', 'Retry replayed into striped IdempotencyStore -> idempotentReplay=true (v1, 0 duplicates).', 'CO4 Chaos', 'emerald');
+        }, 650);
+      };
+
+      window.toggleCircuitBreaker = () => {
+        STATE.circuitOpen = !STATE.circuitOpen;
+        const p = document.getElementById('cb-pill'), h = document.getElementById('tel-health');
+        if (STATE.circuitOpen) {
+          p.textContent = 'OPEN · DEGRADED'; p.className = 'font-mono text-[8.5px] px-1.5 py-0.5 rounded bg-rose-500/25 text-rose-200';
+          h.textContent = 'DEGRADED'; h.className = 'text-rose-400 font-bold';
+          pulseGateRings(0xef4444);
+          logEvent('observability', 'CircuitBreaker CLOSED -> OPEN! HealthRegistry flipped UP -> DEGRADED.', 'rose');
+        } else {
+          p.textContent = 'CLOSED · UP'; p.className = 'font-mono text-[8.5px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300';
+          h.textContent = 'UP'; h.className = 'text-emerald-300 font-bold';
+          pulseGateRings(0x10b981);
+          logEvent('observability', 'CircuitBreaker OPEN -> CLOSED. HealthRegistry restored UP.', 'emerald');
+        }
+      };
+
+      window.simWriteSkew = () => {
+        camLerping = true; camTargetPos.set(27, 15, -5); camTargetLook.set(14.5, 2.0, -16.4);
+        flashRoster(0xef4444);
+        logEvent('compliance', 'CONCURRENT LEAVE COLLISION (minStaff=1): Alice & Bob requested leave simultaneously!', 'amber');
+        setTimeout(() => {
+          flashRoster(0x10b981);
+          logEvent('compliance', 'DepartmentShiftRoster CAS: Alice APPROVED (v1), Bob REJECTED (OptimisticVersionConflict — Write Skew prevented!).', 'emerald');
+          showToast('WRITE SKEW PREVENTED (CAS min=1)', 'Alice approved (v1); simultaneous Bob leave rejected cleanly by DepartmentShiftRoster crystal.', 'CO5 CAS', 'emerald');
+        }, 650);
+      };
+
+      window.simPayrollSaga = () => {
+        logEvent('payroll', 'Money.ofMinorUnits(570000L, "INR") -> 550 mins = Rs 5700.00 (0 float/double).', 'cyan');
+        logEvent('payroll', 'PayrollCycleClosingSaga + OutboxRelayService flushed 1 unique ERP credit.', 'emerald');
+        showToast('PAYROLL SAGA & OUTBOX SETTLED', '550 mins = Rs 5700.00 (INR 570000 exact long paise). OutboxRelay deduplicated ERP credit.', 'CO1/CO4', 'emerald');
+      };
+
+      /* =================================================================
+         12. TAB 2 WELLNESS, DISAMBIGUATION & AUTHORITY LOOP
+      ================================================================= */
+      function openDualCard({ tone, title, sub, wear, imu, vlm, vlmSub, actions }) {
+        const card = document.getElementById('dual-card'); card.classList.remove('hidden');
+        const bc = { emerald: 'border-emerald-400/80', orange: 'border-orange-400/80', rose: 'border-rose-500/90', cyan: 'border-cyan-400/80' };
+        const dc = { emerald: 'bg-emerald-400', orange: 'bg-orange-400', rose: 'bg-rose-500 pulse-red', cyan: 'bg-cyan-400' };
+        card.className = `pointer-events-auto glass-hud rounded-2xl w-full max-w-[640px] mt-auto overflow-hidden border-2 shadow-2xl ${bc[tone] || bc.cyan}`;
+        document.getElementById('dc-dot').className = `w-3 h-3 rounded-full shrink-0 ${dc[tone] || dc.cyan}`;
+        document.getElementById('dc-title').textContent = title;
+        document.getElementById('dc-sub').textContent = sub;
+        document.getElementById('dc-wear').textContent = wear;
+        document.getElementById('dc-imu').textContent = imu;
+        document.getElementById('dc-vlm').textContent = vlm;
+        document.getElementById('dc-vlm-sub').textContent = vlmSub;
+        document.getElementById('dc-actions').innerHTML = actions;
+      }
+      window.closeDualCard = () => document.getElementById('dual-card').classList.add('hidden');
+
+      // 1. Run Fast (Alice sprints corridor -> BENIGN_EXERTION_CLEARED)
+      window.simRunFast = () => {
+        clearBeacon(); selectSubject('alice', false);
+        setLed('alice', 0xeab308, 'text-yellow-300 font-bold', 'High-HR Dual-Check (148 bpm)');
+        updatePip('running', 148, '142/90', 98, 37.1, 'RUNNING', 'DUAL_CHECK_ACTIVE', 'TRK-BOTSORT-101');
+        logEvent('spatial', 'EMP-101 Alice HR=148 bpm, BP=142/90 on Central Spine -> Yellow Dual-Check (IMU + VLM)...', 'amber');
+        agents.alice.root.position.set(0, 0, 22);
+        moveAgent('alice', [new THREE.Vector3(0, 0, -14), new THREE.Vector3(0, 0, 11), new THREE.Vector3(-10.6, 0, 11), new THREE.Vector3(-10.6, 0, 7.0)], 'sit', () => {
+          agents.alice.root.rotation.y = Math.PI;
+          setLed('alice', 0x10b981, 'text-emerald-300 font-bold', 'BENIGN_EXERTION_CLEARED');
+          updatePip('running', 148, '142/90', 98, 37.1, 'RUNNING', 'BENIGN_EXERTION_CLEARED', 'TRK-BOTSORT-101');
+          logEvent('vision', 'FALSE ALARM SUPPRESSED: IMU=RUNNING + Qwen3-VL upright sprint -> BENIGN_EXERTION_CLEARED!', 'emerald');
+          openDualCard({
+            tone: 'emerald',
+            title: 'FALSE ALARM SUPPRESSED — BENIGN_EXERTION_CLEARED (EMP-101 ALICE)',
+            sub: 'Wrist IMU Cadence + Cropped Qwen3-VL 4B Visual Sprint Cross-Verification',
+            wear: 'HR 148 bpm · BP 142/90 · SpO2 98%',
+            imu: 'IMU: RUNNING (rhythmic cadence, fall=false)',
+            vlm: 'Visual: JOGGING_OR_BRISK_MOVEMENT (0.95)',
+            vlmSub: '"Upright brisk sprint along spine; zero distress."',
+            actions: '<span class="text-[10.5px] text-emerald-200 font-semibold">Zero medical panic fired — brief hydration reminder logged.</span><button onclick="closeDualCard()" class="px-3 py-1 rounded-xl text-[10.5px] font-bold bg-emerald-500/25 border border-emerald-400 text-emerald-100">Dismiss</button>'
+          });
+        }, 12.2, true);
+        setCam('follow');
+      };
+
+      // 2. Heavy Lab Lifting (Bob in ZONE-LAB-A -> BENIGN_WORK_EXERTION)
+      window.simLabLift = () => {
+        clearBeacon(); selectSubject('bob', false);
+        setLed('bob', 0xeab308, 'text-yellow-300', 'Lab Exertion Dual-Check');
+        moveAgent('bob', [new THREE.Vector3(0, 0, 11), new THREE.Vector3(0, 0, -10), new THREE.Vector3(-9.5, 0, -13.5)], 'lift', () => {
+          agents.bob.crate.visible = true;
+          setCam('cam01');
+          setLed('bob', 0x10b981, 'text-emerald-300 font-bold', 'BENIGN_WORK_EXERTION');
+          updatePip('lifting', 134, '136/86', 98, 37.0, 'ACTIVE_TYPING_OR_LAB', 'BENIGN_WORK_EXERTION', 'TRK-BOTSORT-102');
+          logEvent('vision', 'EMP-102 Bob lifting Robotics Lab crate -> IMU + Qwen3-VL + SAM 2 -> BENIGN_WORK_EXERTION.', 'emerald');
+          openDualCard({
+            tone: 'emerald',
+            title: 'LAB EXERTION CLEARED — BENIGN_WORK_EXERTION (EMP-102 BOB)',
+            sub: 'ZONE-LAB-A · Hardware Crate Lift Verified via IMU + Qwen3-VL + SAM 2',
+            wear: 'HR 134 bpm · BP 136/86 · SpO2 98%',
+            imu: 'IMU: ACTIVE_TYPING_OR_LAB (load lift, fall=false)',
+            vlm: 'Visual: HEAVY_WORK_EXERTION (0.94)',
+            vlmSub: 'SAM 2 tracks hardware crate — active duty confirmed.',
+            actions: '<span class="text-[10.5px] text-cyan-200 font-semibold">High HR attributed to lab equipment handling.</span><button onclick="finishLabLift()" class="px-3 py-1 rounded-xl text-[10.5px] font-bold bg-slate-800 border border-slate-600 text-white">Finish Lift</button>'
+          });
+        }, 9.2);
+      };
+
+      window.finishLabLift = () => {
+        if (agents.bob) {
+          agents.bob.crate.visible = false;
+          agents.bob.pose = 'idle';
+          setLed('bob', 0x10b981, 'text-emerald-300', 'Healthy · ZONE-LAB-A');
+        }
+        updatePip('normal', 76, '118/76', 99, 36.7, 'ACTIVE_TYPING_OR_LAB', 'HEALTHY', 'TRK-BOTSORT-102');
+        logEvent('spatial', 'EMP-102 Bob completed lab hardware lift; wearable vitals returning to baseline.', 'emerald');
+        closeDualCard();
+      };
+
+      // 3. Stationary Idle (Verified Fine)
+      window.simStationaryFine = () => {
+        clearBeacon(); selectSubject('bob', false); agents.bob.crate.visible = false;
+        moveAgent('bob', [new THREE.Vector3(0, 0, 11), new THREE.Vector3(0, 0, -10.5), new THREE.Vector3(12.2, 0, -8.2)], 'idle', () => {
+          setLed('bob', 0xf97316, 'text-orange-300 font-bold', 'Idle Verified Fine · Notice');
+          spawnBeacon('bob', 0xf97316);
+          updatePip('idle', 76, '118/76', 99, 36.7, 'STATIONARY', 'VERIFIED_FINE_RESUME_WORK', 'TRK-BOTSORT-102');
+          setCam('follow');
+          logEvent('spatial', 'EMP-102 Bob stationary in Courtyard -> Healthy vitals (76 bpm/99% SpO2) & upright posture -> Friendly Reminder (0 medical alarm).', 'amber');
+          openDualCard({
+            tone: 'orange',
+            title: 'BRANCH 1: VERIFIED FINE — FRIENDLY REMINDER (EMP-102 BOB)',
+            sub: 'Sustained Stillness Outside Work Zone · Zero Medical Alarm Fired',
+            wear: 'HR 76 bpm · BP 118/76 · SpO2 99%',
+            imu: 'IMU: STATIONARY (Temp 36.7°C, fall=false)',
+            vlm: 'Visual: RESTING_FINE (0.96)',
+            vlmSub: 'Relaxed in Courtyard; healthy & alert.',
+            actions: '<button onclick="authorityWatchAlert()" class="px-3 py-1 rounded-xl text-[10px] font-bold bg-cyan-500/25 border border-cyan-400 text-cyan-100">Send Watch Alert</button><button onclick="authorityPaBroadcast()" class="px-3 py-1 rounded-xl text-[10px] font-bold bg-emerald-500/25 border border-emerald-400 text-emerald-100">Broadcast Zone PA</button>'
+          });
+        }, 9.8);
+      };
+
+      // 4. Work-Zone Collapse (EMP-103 Rao) + Interactive Medical Triage
+      window.simWorkZoneCollapse = () => {
+        STATE.alertAgentKey = 'kavya';
+        selectSubject('rao', false);
+        agents.rao.root.position.set(-20.8, 0, 7.0);
+        agents.rao.pose = 'slump';
+        setLed('rao', 0xef4444, 'text-rose-400 font-extrabold', 'MEDICAL DISTRESS · FALL');
+        spawnBeacon('rao', 0xef4444);
+        updatePip('collapse', 134, '166/102', 88, 37.8, 'FALL_OR_IMPACT', 'MEDICAL_URGENCY_DISPATCH', 'TRK-BOTSORT-103');
+        setCam('follow');
+        logEvent('spatial', 'WORK-ZONE COLLAPSE: EMP-103 Rao HR=134, BP=166/102, SpO2=88%, FALL_OR_IMPACT + Qwen3-VL SLUMPED!', 'rose');
+        STATE.triageStage = 'initial'; renderTriage();
+      };
+
+      function renderTriage() {
+        let act = '';
+        if (STATE.triageStage === 'initial') {
+          act = '<span class="text-[11px] text-rose-100 font-semibold">Step 1 — Medical Welfare Check:</span><button onclick="triageAsk()" class="px-3.5 py-1 rounded-xl text-[11px] font-extrabold bg-rose-600 hover:bg-rose-500 text-white border border-rose-300/70">Ask Employee: Are You OK?</button>';
+        } else if (STATE.triageStage === 'asked') {
+          act = '<span class="text-[10.5px] text-amber-200 font-semibold">Unresponsive! Select Urgency:</span><div class="flex items-center gap-1 flex-wrap">' +
+            ['MILD', 'MODERATE', 'URGENT', 'CRITICAL_EMERGENCY'].map((t) => `<button onclick="dispatchMedic('${t}')" class="px-2 py-1 rounded-lg font-mono text-[9.5px] font-bold ${t === 'CRITICAL_EMERGENCY' ? 'bg-rose-600 text-white border border-rose-300 pulse-red' : 'bg-slate-800 text-amber-200 border border-amber-400/50'}">${t}</button>`).join('') + '</div>';
+        } else {
+          act = `<span class="text-[11px] text-emerald-200 font-semibold"><strong>MED-01 Dr. Kavya</strong> dispatched [${STATE.triageTier}] to EMP-103 Rao!</span><button onclick="resetMedical()" class="px-3 py-1 rounded-xl text-[10.5px] font-bold bg-slate-800 border border-slate-600 text-white">Stabilized &amp; Reset</button>`;
+        }
+        openDualCard({
+          tone: 'rose',
+          title: 'BRANCH 2: HEALTH CONCERN — MEDICAL TRIAGE (EMP-103 RAO)',
+          sub: 'ZONE-MAIN · Abnormal Wearable Vitals + Slumped Qwen3-VL Posture',
+          wear: 'HR 134 bpm · BP 166/102 · SpO2 88%',
+          imu: 'IMU: FALL_OR_IMPACT (Shock Detected, 37.8°C)',
+          vlm: 'Visual: SLUMPED_OR_MEDICAL_DISTRESS (0.97)',
+          vlmSub: '"Subject slumped motionless at desk — dispatch medic."',
+          actions: act
+        });
+      }
+      window.triageAsk = () => { STATE.triageStage = 'asked'; logEvent('spatial', 'Intercom pinged EMP-103 Rao ("Are you OK?") -> Unresponsive! Choose urgency tier.', 'rose'); renderTriage(); };
+      window.dispatchMedic = (tier) => {
+        STATE.triageTier = tier; STATE.triageStage = 'dispatched'; renderTriage(); setCam('overview');
+        const from = agents.kavya.root.position.clone().add(new THREE.Vector3(0, 1.4, 0));
+        const to = agents.rao.root.position.clone().add(new THREE.Vector3(0, 1.4, 0));
+        const c = new THREE.QuadraticBezierCurve3(from, from.clone().lerp(to, 0.5).add(new THREE.Vector3(0, 8, 0)), to);
+        medicBeam = new THREE.Mesh(new THREE.TubeGeometry(c, 30, 0.18, 8, false), new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.85 }));
+        scene.add(medicBeam);
+        setLed('kavya', 0xef4444, 'text-rose-300 font-bold', `DISPATCHED [${tier}]`);
+        logEvent('spatial', `MEDICAL DISPATCH [${tier}]: MED-01 Dr. Kavya sprinting from Medical Bay to EMP-103 Rao!`, 'rose');
+        moveAgent('kavya', [new THREE.Vector3(5, 0, 11), new THREE.Vector3(0, 0, 11), new THREE.Vector3(-19.2, 0, 11), new THREE.Vector3(-19.2, 0, 7.0)], 'idle', () => {
+          agents.kavya.root.lookAt(agents.rao.root.position.x, 0, agents.rao.root.position.z);
+          setLed('kavya', 0x10b981, 'text-emerald-300 font-bold', `TREATING [${tier}]`);
+        }, 11.5, true);
+      };
+      window.resetMedical = () => {
+        clearBeacon(); closeDualCard();
+        agents.rao.pose = 'sit'; agents.rao.root.rotation.y = Math.PI;
+        setLed('rao', 0x10b981, 'text-emerald-300', 'Monitored · ZONE-MAIN');
+        moveAgent('kavya', [new THREE.Vector3(0, 0, 11), new THREE.Vector3(12.2, 0, 11.2)], 'idle', () => setLed('kavya', 0x10b981, 'text-cyan-300', 'Medical Standby'), 9.5);
+        updatePip('normal', 76, '118/76', 99, 36.7, 'ACTIVE_TYPING_OR_LAB', 'HEALTHY', 'TRK-BOTSORT-101');
+      };
+
+      // 5. Personal Private Time (Alice exits Gate A into OutsideDome)
+      window.togglePrivacyShield = () => {
+        STATE.privacyOn = !STATE.privacyOn;
+        document.getElementById('priv-pill').textContent = STATE.privacyOn ? 'ON · 0 VLM' : 'OFF';
+        if (STATE.privacyOn) {
+          clearBeacon(); closeDualCard(); selectSubject('alice', false);
+          agents.alice.aura.material.opacity = 0.34;
+          cam01Cone.material.color.setHex(0xa855f7); cam01Cone.material.opacity = 0.04;
+          setLed('alice', 0xa855f7, 'text-violet-300 font-bold', 'Personal Private Time · 0 VLM');
+          updatePip('redacted', 72, '114/74', 99, 36.6, 'WALKING', 'PRIVACY_REDACTED', 'REDACTED');
+          logEvent('vision', 'EMP-101 Alice OnPersonalPrivateTime -> PrivacyRedactedFrame (0 VLM calls), work pings sent=false.', 'violet');
+          showToast('PRIVACY SHIELD ACTIVE — 0 VLM CALLS', 'Alice violet aura; CAM-01 blacked out; walking out Gate A into OutsideDome logging DOME_EXIT / DOME_RE_ENTRY only.', 'CO1 Privacy', 'violet');
+          moveAgent('alice', [new THREE.Vector3(0, 0, 11), new THREE.Vector3(0, 0, 28), new THREE.Vector3(0, 0, 35.5)], 'idle', () => {
+            logEvent('spatial', 'PersonalTimeLedger logged DOME_EXIT (EMP-101) at Gate A threshold (z=+28).', 'violet');
+            setTimeout(() => {
+              moveAgent('alice', [new THREE.Vector3(0, 0, 28), new THREE.Vector3(0, 0, 11), new THREE.Vector3(-10.6, 0, 11), new THREE.Vector3(-10.6, 0, 7.0)], 'sit', () => {
+                agents.alice.root.rotation.y = Math.PI;
+                logEvent('spatial', 'PersonalTimeLedger logged DOME_RE_ENTRY (EMP-101).', 'violet');
+              }, 9.2);
+            }, 1700);
+          }, 9.8);
+          setCam('gate');
+        } else {
+          agents.alice.aura.material.opacity = 0;
+          cam01Cone.material.color.setHex(0x22d3ee); cam01Cone.material.opacity = 0.13;
+          setLed('alice', 0x10b981, 'text-emerald-300', 'CheckedIn · ZONE-MAIN');
+          updatePip('normal', 76, '118/76', 99, 36.7, 'ACTIVE_TYPING_OR_LAB', 'HEALTHY', 'TRK-BOTSORT-101');
+          logEvent('vision', 'EMP-101 Alice Personal Private Time ended.', 'emerald');
+        }
+      };
+
+      // Authority Loop Actions
+      window.authorityVisualVlm = () => {
+        setCam('cam01');
+        if (STATE.privacyOn && STATE.selectedSubject === 'alice') {
+          showToast('VISUAL CHECK BLOCKED BY PRIVACY SHIELD', 'EMP-101 Alice is on Personal Private Time -> PrivacyRedactedFrame (0 VLM calls).', 'PrivacyProxy', 'violet');
+        } else {
+          showToast('AUTHORITY VISUAL VLM CHECK', `Inspecting cropped Qwen3-VL 4B + Wearable HR/BP/SpO2/IMU for ${agents[STATE.selectedSubject].id}.`, 'Live VLM', 'cyan');
+        }
+      };
+
+      window.authorityPhysicalCheck = () => {
+        STATE.alertAgentKey = 'priya';
+        const tgt = agents[STATE.selectedSubject] || agents.bob;
+        setCam('overview');
+        logEvent('spatial', `Authority dispatched SUP-01 Priya for physical check on ${tgt.id} ${tgt.name}.`, 'cyan');
+        showToast('PHYSICAL CHECK DISPATCHED (SUP-01)', `Supervisor Priya walking directly to ${tgt.id} ${tgt.name} for in-person verification.`, 'SUP-01', 'cyan');
+        const dst = tgt.root.position.clone().add(new THREE.Vector3(1.5, 0, 0.5));
+        moveAgent('priya', [new THREE.Vector3(5, 0, 11), new THREE.Vector3(0, 0, 11), new THREE.Vector3(0, 0, dst.z), dst], 'idle', () => {
+          agents.priya.root.lookAt(tgt.root.position.x, 0, tgt.root.position.z);
+          logEvent('spatial', `SUP-01 Priya verified ${tgt.id} ${tgt.name} on site.`, 'emerald');
+        }, 9.8);
+      };
+
+      window.authorityWatchAlert = () => {
+        const k = STATE.selectedSubject; const ag = agents[k] || agents.bob;
+        ag.wristPulse = 2.2;
+        setLed(k, 0x06b6d4, 'text-cyan-300 font-bold', 'Watch Alert Received');
+        document.getElementById('watch-emp-lbl').textContent = `${ag.id} ${ag.name.toUpperCase()} · WRISTBAND`;
+        document.getElementById('watch-card').classList.remove('hidden');
+        setCam('follow');
+        logEvent('spatial', `WristbandAlert pushed to ${ag.id} ${ag.name}: "Health verified OK — please resume work."`, 'cyan');
+      };
+      window.closeWatchCard = () => document.getElementById('watch-card').classList.add('hidden');
+      window.ackWatch = () => {
+        closeWatchCard(); clearBeacon(); closeDualCard();
+        const k = STATE.selectedSubject;
+        setLed(k, 0x10b981, 'text-emerald-300', 'Resuming · ZONE-MAIN');
+        if (k === 'bob') {
+          moveAgent('bob', [new THREE.Vector3(0, 0, -10), new THREE.Vector3(0, 0, 11), new THREE.Vector3(-7.2, 0, 13.8)], 'sit', () => { agents.bob.root.rotation.y = Math.PI; setLed('bob', 0x10b981, 'text-emerald-300', 'Healthy · ZONE-MAIN'); }, 8.8);
+        }
+        logEvent('spatial', `${agents[k].id} acknowledged Smartwatch alert & returned to desk.`, 'emerald');
+      };
+
+      window.authorityPaBroadcast = () => {
+        closeDualCard(); clearBeacon(); setCam('overview');
+        [[10.5, -10.5], [18.5, -10.5]].forEach(([sx, sz]) => {
+          for (let i = 0; i < 3; i++) {
+            const mat = new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0x06b6d4 : 0xf59e0b, side: THREE.DoubleSide, transparent: true, opacity: 0.9 });
+            const ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.85, 36), mat);
+            ring.rotation.x = -Math.PI / 2; ring.position.set(sx, 4.4, sz);
+            scene.add(ring);
+            paWaves.push({ mesh: ring, mat, age: -i * 0.35, max: 2.2 });
+          }
+        });
+        showToast('PA ZONE ANNOUNCEMENT BROADCASTING', '"Attention in Courtyard Zone: health checks cleared — please return to assigned workstations."', 'PA Audio', 'emerald');
+        logEvent('spatial', 'ZoneAnnouncement emitted from Courtyard speakers -> EMP-102 Bob returning to ZONE-MAIN!', 'emerald');
+        setLed('bob', 0x10b981, 'text-emerald-300 font-bold', 'Returning to ZONE-MAIN');
+        moveAgent('bob', [new THREE.Vector3(0, 0, -10), new THREE.Vector3(0, 0, 11), new THREE.Vector3(-7.2, 0, 13.8)], 'sit', () => {
+          agents.bob.root.rotation.y = Math.PI; setLed('bob', 0x10b981, 'text-emerald-300', 'Healthy · ZONE-MAIN');
+        }, 8.8);
+      };
+
+      /* =================================================================
+         13. 2D CANVAS PiP (VLM CROP & SCROLLING ECG)
+      ================================================================= */
+      function updateSam2Btn() {
+        const b = document.getElementById('sam2-btn');
+        b.textContent = STATE.sam2On ? 'SAM 2: ON' : 'SAM 2: OFF';
+        b.className = STATE.sam2On
+          ? 'font-mono text-[8px] px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/55 text-emerald-200'
+          : 'font-mono text-[8px] px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-400';
+      }
+      window.toggleSam2 = () => { STATE.sam2On = !STATE.sam2On; updateSam2Btn(); };
+
+      function updatePip(mode, hr, bp, spo2, temp, imu, verdict, track) {
+        STATE.pipMode = mode; STATE.pipHr = hr; STATE.pipBp = bp; STATE.pipSpo2 = spo2; STATE.pipTemp = temp; STATE.pipImu = imu;
+        document.getElementById('v-hr').textContent = hr || '—';
+        document.getElementById('v-bp').textContent = bp;
+        document.getElementById('v-spo2').textContent = spo2 ? spo2 + '%' : '—';
+        document.getElementById('v-temp').textContent = temp ? temp.toFixed(1) : '—';
+        document.getElementById('v-imu').textContent = imu.split('_')[0];
+        document.getElementById('ecg-lbl').textContent = `${hr || 0} BPM · IMU: ${imu}`;
+        document.getElementById('pip-track').textContent = `${track} · OSNet Re-ID`;
+        const isPriv = mode === 'redacted', isRed = ['collapse', 'unid', 'ghost', 'prop'].includes(mode);
+        document.getElementById('pip-led').className = 'w-2 h-2 rounded-full shrink-0 ' + (isPriv ? 'bg-violet-400' : isRed ? 'bg-rose-500' : 'bg-emerald-400');
+        document.getElementById('vlm-calls').textContent = isPriv ? 'vlm_calls: 0' : 'vlm_calls: 1';
+        const j = document.getElementById('vlm-json');
+        j.className = 'font-mono text-[8.5px] leading-snug whitespace-pre-wrap break-all m-0 ' + (isPriv ? 'text-violet-300' : isRed ? 'text-rose-300' : 'text-emerald-300');
+        j.textContent = isPriv
+          ? '{"status":"PrivacyRedactedFrame","reason":"OnPersonalPrivateTime","vlm_calls":0}'
+          : JSON.stringify({ state: mode.toUpperCase(), imu, hr, bp, spo2, verdict, vlm_calls: 1 });
+      }
+
+      function drawPip(t) {
+        const vc = document.getElementById('vlm-canvas');
+        if (vc) {
+          const w = vc.width = vc.clientWidth || 300, h = vc.height = vc.clientHeight || 128;
+          const g = vc.getContext('2d');
+          if (STATE.pipMode === 'redacted') {
+            g.fillStyle = '#150828'; g.fillRect(0, 0, w, h);
+            g.strokeStyle = 'rgba(168,85,247,0.65)'; g.lineWidth = 2; g.strokeRect(8, 8, w - 16, h - 16);
+            g.fillStyle = '#f3e8ff'; g.font = 'bold 11px JetBrains Mono'; g.textAlign = 'center';
+            g.fillText('PRIVACY REDACTED FRAME', w / 2, h / 2 - 5);
+            g.fillStyle = '#c084fc'; g.font = '9px JetBrains Mono';
+            g.fillText('BLACKOUT · 0 QWEN3-VL CALLS', w / 2, h / 2 + 11);
+          } else {
+            g.fillStyle = '#07101f'; g.fillRect(0, 0, w, h);
+            g.strokeStyle = 'rgba(56,189,248,0.11)'; g.lineWidth = 1;
+            for (let x = 0; x < w; x += 22) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
+            for (let y = 0; y < h; y += 22) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+
+            const isSlump = STATE.pipMode === 'collapse', isRun = STATE.pipMode === 'running', isGhost = STATE.pipMode === 'ghost' || STATE.pipMode === 'prop';
+            const cx = w * 0.5 + (isRun ? Math.sin(t * 5.8) * 32 : Math.sin(t * 1.4) * 5);
+            const cy = h * 0.56 + (isRun ? Math.abs(Math.sin(t * 11.6)) * -6 : 0);
+            const col = (isSlump || isGhost || STATE.pipMode === 'unid') ? '#f43f5e' : (isRun ? '#10b981' : '#38bdf8');
+
+            if (isGhost) {
+              g.strokeStyle = '#475569'; g.lineWidth = 2; g.strokeRect(cx - 20, cy - 16, 40, 34);
+              if (STATE.sam2On) { g.fillStyle = 'rgba(244,63,94,0.32)'; g.fillRect(cx - 9, cy - 4, 18, 12); }
+              g.strokeStyle = '#f43f5e'; g.strokeRect(cx - 25, cy - 24, 50, 48);
+              g.fillStyle = '#fda4af'; g.font = 'bold 8.5px JetBrains Mono'; g.textAlign = 'left';
+              g.fillText(STATE.pipMode === 'ghost' ? 'EMPTY CHAIR · WATCH ONLY' : 'SAM 2: PROP DECOY', cx - 44, cy - 29);
+            } else {
+              if (STATE.sam2On) {
+                g.fillStyle = isSlump ? 'rgba(244,63,94,0.26)' : 'rgba(16,185,129,0.22)';
+                g.beginPath(); g.ellipse(cx, cy + (isSlump ? 6 : 0), isSlump ? 22 : 16, isSlump ? 17 : 30, isSlump ? 0.45 : 0, 0, 6.28); g.fill();
+                if (STATE.pipMode === 'lifting') { g.fillStyle = 'rgba(56,189,248,0.34)'; g.fillRect(cx + 12, cy - 5, 20, 16); g.strokeStyle = '#38bdf8'; g.strokeRect(cx + 12, cy - 5, 20, 16); }
+              }
+              g.fillStyle = '#cbd5e1';
+              g.beginPath(); g.arc(cx + (isSlump ? 7 : 0), cy - (isSlump ? 3 : 19), 7, 0, 6.28); g.fill();
+              g.fillRect(cx - 8, cy - (isSlump ? 0 : 10), 16, isSlump ? 16 : 26);
+              g.strokeStyle = col; g.lineWidth = 2; g.strokeRect(cx - 23, cy - 32, 46, 60);
+              g.fillStyle = col; g.font = 'bold 8.5px JetBrains Mono'; g.textAlign = 'left';
+              g.fillText(isSlump ? 'SLUMPED · 0.97' : isRun ? 'JOGGING · 0.95' : STATE.pipMode === 'lifting' ? 'CRATE LIFT · SAM 2' : STATE.pipMode === 'unid' ? 'OSNet MISMATCH' : 'ACTIVE_STEADY · 0.94', cx - 32, cy - 36);
+            }
+          }
+        }
+        const ec = document.getElementById('ecg-canvas');
+        if (ec) {
+          const w = ec.width = ec.clientWidth || 300, h = ec.height = ec.clientHeight || 56;
+          const g = ec.getContext('2d');
+          g.fillStyle = '#060c18'; g.fillRect(0, 0, w, h);
+          const flat = STATE.pipHr === 0, high = STATE.pipHr > 125, freq = high ? 4.2 : 2.1;
+          g.strokeStyle = STATE.pipMode === 'collapse' || flat ? '#f43f5e' : (high ? '#facc15' : '#10b981');
+          g.lineWidth = 2; g.beginPath();
+          for (let x = 0; x < w; x += 2) {
+            let y = h * 0.56;
+            if (!flat) {
+              const ph = ((x / w) * freq * 6.28 - t * freq * 3.0) % 6.28;
+              const p = ph < 0 ? ph + 6.28 : ph;
+              if (p > 2.6 && p < 2.95) y -= h * 0.36;
+              else if (p >= 2.95 && p < 3.2) y += h * 0.24;
+              else if (p > 3.5 && p < 4.0) y -= h * 0.1;
+            }
+            if (x === 0) g.moveTo(x, y); else g.lineTo(x, y);
+          }
+          g.stroke();
+        }
+      }
+
+      /* =================================================================
+         14. MODALS, LOGGING & JAVA 21 BRIDGE PROBE
+      ================================================================= */
+      function showToast(title, msg, badge = 'LIVE', tone = 'cyan') {
+        const b = document.getElementById('center-toast'); b.classList.remove('hidden');
+        const c = { cyan: 'bg-cyan-400', emerald: 'bg-emerald-400', amber: 'bg-amber-400', rose: 'bg-rose-500', violet: 'bg-violet-400' };
+        document.getElementById('ct-dot').className = 'w-2.5 h-2.5 rounded-full mt-1 shrink-0 ' + (c[tone] || c.cyan);
+        document.getElementById('ct-title').textContent = title;
+        document.getElementById('ct-badge').textContent = badge;
+        document.getElementById('ct-msg').textContent = msg;
+      }
+      window.hideToast = () => document.getElementById('center-toast').classList.add('hidden');
+
+      function logEvent(ctx, msg, tone = 'cyan') {
+        const box = document.getElementById('event-log'); if (!box) return;
+        const ts = new Date().toISOString().split('T')[1].slice(0, 8);
+        const c = { cyan: 'text-cyan-300', emerald: 'text-emerald-300', amber: 'text-amber-300', rose: 'text-rose-400', violet: 'text-violet-300' };
+        const d = document.createElement('div');
+        d.innerHTML = `<span class="text-slate-500">${ts}</span> <span class="${c[tone] || c.cyan} font-bold">[${ctx}]</span> <span class="text-slate-200">${msg}</span>`;
+        box.prepend(d);
+        while (box.children.length > 42) box.removeChild(box.lastChild);
+      }
+      window.clearLog = () => { document.getElementById('event-log').innerHTML = ''; };
+
+      window.openProofModal = (tab) => { const m = document.getElementById('proof-modal'); m.classList.remove('hidden'); m.classList.add('flex'); switchProofTab(tab || 'ptab-a'); };
+      window.closeProofModal = () => { const m = document.getElementById('proof-modal'); m.classList.add('hidden'); m.classList.remove('flex'); };
+      window.switchProofTab = (id) => {
+        document.querySelectorAll('.pmpane').forEach((p) => p.classList.add('hidden'));
+        document.querySelectorAll('.pmbtn').forEach((b) => { b.className = 'pmbtn px-3 py-2 text-xs font-bold rounded-t-xl border-b-2 border-transparent text-slate-400 hover:text-white'; });
+        document.getElementById(id).classList.remove('hidden');
+        const b = document.getElementById('pm-' + id);
+        if (b) b.className = 'pmbtn px-3 py-2 text-xs font-bold rounded-t-xl border-b-2 border-cyan-400 text-cyan-300 bg-cyan-500/10';
+      };
+
+      window.openCodeTwin = () => {
+        const m = document.getElementById('twin-modal'); m.classList.remove('hidden'); m.classList.add('flex');
+      };
+      window.closeCodeTwin = () => { const m = document.getElementById('twin-modal'); m.classList.add('hidden'); m.classList.remove('flex'); };
+
+      function probeBridge() {
+        try {
+          const ctrl = new AbortController(); setTimeout(() => ctrl.abort(), 1400);
+          fetch('http://localhost:8085/api/health', { signal: ctrl.signal }).then((r) => {
+            if (r.ok) {
+              document.getElementById('bridge-dot').className = 'w-2 h-2 rounded-full bg-emerald-400';
+              document.getElementById('bridge-txt').textContent = 'Java 21 Live';
+              document.getElementById('bridge-pill').classList.replace('text-amber-300', 'text-emerald-300');
+              logEvent('bootstrap', 'Connected to live Java 21 CompositionRoot HTTP bridge on localhost:8085.', 'emerald');
+            }
+          }).catch(() => {});
+        } catch (e) {}
+      }
+
+      /* =================================================================
+         15. 60 FPS ANIMATION & RAYCASTER LOOP
+      ================================================================= */
+      function animateHumanoid(ag, dt, t) {
+        if (ag.waypoints.length > 0) {
+          const tgt = ag.waypoints[0];
+          const dx = tgt.x - ag.root.position.x, dz = tgt.z - ag.root.position.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 0.25) {
+            ag.waypoints.shift();
+            if (ag.waypoints.length === 0) {
+              if (ag.loop) ag.waypoints = ag.loop.map((v) => v.clone());
+              else if (ag.onArrive) { const fn = ag.onArrive; ag.onArrive = null; fn(); }
+            }
+          } else {
+            const step = Math.min(dist, ag.speed * dt);
+            ag.root.position.x += (dx / dist) * step;
+            ag.root.position.z += (dz / dist) * step;
+            ag.root.rotation.y = Math.atan2(dx, dz);
+          }
+        }
+
+        const fast = ag.pose === 'sprint';
+        const ph = t * (fast ? 13.5 : 7.0) + ag.phase;
+        if (ag.pose === 'walk' || fast) {
+          ag.rig.position.y = 0.04 + Math.abs(Math.sin(ph)) * (fast ? 0.11 : 0.06);
+          ag.upper.rotation.x = fast ? 0.24 : 0.05;
+          ag.lLeg.rotation.x = Math.sin(ph) * (fast ? 0.85 : 0.54);
+          ag.rLeg.rotation.x = -Math.sin(ph) * (fast ? 0.85 : 0.54);
+          ag.lArm.rotation.x = -Math.sin(ph) * (fast ? 0.78 : 0.46);
+          ag.rArm.rotation.x = Math.sin(ph) * (fast ? 0.78 : 0.46);
+        } else if (ag.pose === 'sit') {
+          ag.rig.position.y = -0.22; ag.upper.rotation.x = 0.12;
+          ag.lLeg.rotation.x = -1.35; ag.rLeg.rotation.x = -1.35;
+          ag.lArm.rotation.x = -0.82 + Math.sin(t * 9.5 + ag.phase) * 0.08;
+          ag.rArm.rotation.x = -0.82 + Math.cos(t * 9.5 + ag.phase) * 0.08;
+        } else if (ag.pose === 'lift') {
+          const cy = Math.sin(t * 3.2) * 0.12;
+          ag.rig.position.y = -0.02 + cy; ag.upper.rotation.x = 0.16 - cy * 0.8;
+          ag.lLeg.rotation.x = -0.22 + cy; ag.rLeg.rotation.x = -0.22 + cy;
+          ag.lArm.rotation.x = -1.1; ag.rArm.rotation.x = -1.1;
+        } else if (ag.pose === 'slump') {
+          ag.rig.position.y = -0.34; ag.upper.rotation.x = 0.94;
+          ag.lLeg.rotation.x = -1.08; ag.rLeg.rotation.x = -0.82;
+          ag.lArm.rotation.x = 0.36; ag.rArm.rotation.x = 0.36;
+        } else {
+          ag.rig.position.y = 0.04; ag.upper.rotation.x = 0;
+          ag.lLeg.rotation.x = 0; ag.rLeg.rotation.x = 0;
+          ag.lArm.rotation.x = Math.sin(t * 1.7 + ag.phase) * 0.05;
+          ag.rArm.rotation.x = -Math.sin(t * 1.7 + ag.phase) * 0.05;
+        }
+
+        if (ag.wristPulse > 0) {
+          ag.wristPulse = Math.max(0, ag.wristPulse - dt * 0.72);
+          const s = 1 + (2.2 - ag.wristPulse) * 2.2;
+          ag.wristRing.scale.set(s, s, 1);
+          ag.wristRingMat.opacity = Math.min(0.95, ag.wristPulse * 0.65);
+        } else {
+          ag.wristRingMat.opacity = 0;
+        }
+      }
+
+      function updateHoverTooltip() {
+        const tip = document.getElementById('hover-tooltip');
+        raycaster.setFromCamera(mouseNdc, camera);
+        const hits = raycaster.intersectObjects(pickMeshes, false);
+        if (hits.length > 0 && hits[0].object.userData.agent) {
+          const ag = hits[0].object.userData.agent;
+          const p = ag.root.position.clone().add(new THREE.Vector3(0, 2.05, 0)).project(camera);
+          if (p.z > -1 && p.z < 1) {
+            tip.classList.remove('hidden');
+            tip.style.left = ((p.x * 0.5 + 0.5) * window.innerWidth) + 'px';
+            tip.style.top = ((-p.y * 0.5 + 0.5) * window.innerHeight) + 'px';
+            document.getElementById('ht-head').textContent = `${ag.id} · ${ag.name}`;
+            document.getElementById('ht-sub').textContent = ag.role;
+            return;
+          }
+        }
+        tip.classList.add('hidden');
+      }
+
+      function animate() {
+        requestAnimationFrame(animate);
+        const dt = Math.min(clock.getDelta(), 0.05);
+        const t = clock.getElapsedTime();
+
+        if (camLerping) {
+          camera.position.lerp(camTargetPos, 0.075);
+          controls.target.lerp(camTargetLook, 0.075);
+          if (camera.position.distanceTo(camTargetPos) < 0.22 && controls.target.distanceTo(camTargetLook) < 0.22) camLerping = false;
+        }
+        controls.update();
+
+        // Animate All 24 Humanoids
+        for (let i = 0; i < allAgents.length; i++) animateHumanoid(allAgents[i], dt, t);
+
+        // Animate Dome Shader, Robotics Rig, CAS Crystal & Gate A Decorator Rings
+        if (domeShaderMat) domeShaderMat.uniforms.uTime.value = t;
+        if (domeRing) domeRing.material.emissiveIntensity = 1.3 + Math.sin(t * 2.0) * 0.3;
+        if (robotBase) { robotBase.rotation.y = Math.sin(t * 0.85) * 0.9; robotArm.rotation.z = Math.sin(t * 1.35) * 0.26; }
+        if (rosterCrystal) { rosterCrystal.rotation.y = t * 1.1; rosterCrystal.position.y = 2.25 + Math.sin(t * 2.1) * 0.16; }
+
+        gateRings.forEach((r) => {
+          if (r.boost > 0) r.boost = Math.max(0, r.boost - dt * 1.6);
+          r.mat.emissiveIntensity = 0.85 + r.boost * 1.5;
+          r.mat.opacity = 0.45 + r.boost * 0.38;
+        });
+
+        // Pulsing Beacon Sonar Rings
+        if (activeBeacon) {
+          const ag = agents[activeBeacon.key];
+          if (ag) activeBeacon.g.position.copy(ag.root.position);
+          activeBeacon.rings.forEach((r, i) => {
+            const k = (t * 1.2 + i * 0.33) % 1;
+            const s = 1 + k * 1.7;
+            r.scale.set(s, s, 1); r.material.opacity = 1 - k;
+          });
+        }
+
+        // Expanding 3D Acoustic Waves from Courtyard PA Speakers
+        for (let i = paWaves.length - 1; i >= 0; i--) {
+          const w = paWaves[i]; w.age += dt;
+          if (w.age > w.max) { scene.remove(w.mesh); paWaves.splice(i, 1); }
+          else if (w.age >= 0) {
+            const k = w.age / w.max;
+            const s = 1 + k * 13;
+            w.mesh.scale.set(s, s, 1);
+            w.mesh.position.y = 4.4 - k * 3.8;
+            w.mat.opacity = (1 - k) * 0.88;
+          }
+        }
+
+        updateZeroOverlapLabels();
+        updateHoverTooltip();
+        drawPip(t);
+        renderer.render(scene, camera);
+      }
+
+      /* =================================================================
+         16. POPULATE UI CARDS & BOOTSTRAP
+      ================================================================= */
+      function populateStatic() {
+        document.getElementById('lpane-trb').innerHTML = TROUBLES.map((tr) => `
+          <button onclick="runTrouble(${tr.id})" class="w-full text-left glass-card rounded-xl p-2 hover:border-cyan-400/65 transition space-y-0.5">
+            <div class="flex items-center justify-between gap-1"><span class="text-[10px] font-bold text-white">${tr.title}</span><span class="font-mono text-[8px] px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 shrink-0">${tr.tag}</span></div>
+            <p class="text-[9px] text-slate-300 leading-snug">${tr.desc}</p>
+          </button>`).join('');
+
+        document.getElementById('lpane-cht').innerHTML = ANTICHEATS.map((ch) => `
+          <button onclick="runCheat(${ch.id})" class="w-full text-left glass-card rounded-xl p-2 hover:border-rose-400/65 transition space-y-0.5">
+            <div class="flex items-center justify-between gap-1"><span class="text-[10px] font-bold text-rose-100">${ch.title}</span><span class="font-mono text-[8px] px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 shrink-0">${ch.tag}</span></div>
+            <p class="text-[9px] text-slate-300 leading-snug">${ch.desc}</p>
+          </button>`).join('');
+
+        document.getElementById('adr-grid').innerHTML = ADRS.map(([id, tag, t, d]) => `
+          <div class="glass-card rounded-xl p-2.5 space-y-1">
+            <div class="flex items-center justify-between"><span class="font-mono text-[9.5px] font-bold text-cyan-300">${id}</span><span class="font-mono text-[8.5px] px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300">${tag}</span></div>
+            <div class="text-[11px] font-bold text-white">${t}</div>
+            <p class="text-[10px] text-slate-400 leading-snug">${d}</p>
+          </div>`).join('');
+      }
+      window.runTrouble = (id) => { const x = TROUBLES.find((t) => t.id === id); if (x) x.run(); };
+      window.runCheat = (id) => { const x = ANTICHEATS.find((c) => c.id === id); if (x) x.run(); };
+
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { closeProofModal(); closeCodeTwin(); closeDualCard(); closeWatchCard(); }
+      });
+
+      window.onload = function () {
+        populateStatic();
+        initThree();
+        renderChapter(false);
+        probeBridge();
+        logEvent('bootstrap', '3D Smart Campus ready: Gate A unified at Dome Threshold (z=+28), 24 articulated staff, Zero-Overlap Labels active.', 'emerald');
+        animate();
+      };
+    })();
+  </script>
+</body>
+</html>
